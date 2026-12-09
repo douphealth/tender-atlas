@@ -1,4 +1,4 @@
-import { SOURCE_KEYS, SOURCES, type SourceKey } from "./catalog";
+import { COUNTRIES, SOURCE_KEYS, SOURCES, type SourceKey } from "./catalog";
 import { collect, cpvPrefix, type Env, type Notice, type SearchParams, type SearchResult } from "./sources";
 import { officialEuroRates, toEur } from "./money";
 import { buyerSlug, reconcileNotices } from "./reconcile";
@@ -179,28 +179,54 @@ export async function sitemapNoticeRows(db?: D1Database): Promise<{ source: stri
   return rows.results;
 }
 
+// The sitemap must list only listing pages that are indexable when Google fetches them. The pages count notices
+// by published_at within 30 days, from their own sources (routes/countries.*, routes/cpv.$code.tsx), at render
+// time; the sitemap is rebuilt every 6 hours. So it counts the same way over 29 days: a listed page keeps
+// clearing the 5-notice bar for at least a day after the rebuild.
+const LISTING_SOURCES: readonly SourceKey[] = ["ted", "fr", "gr", "uk"];
+const SITEMAP_RECENT = (p: string) => `${p}published_at >= date('now', '-29 days')`;
+/** The sources each country's pages read: all of them for /countries/x/tenders, LISTING_SOURCES only for x CPV. */
+const countrySources = (iso3: string, listing: boolean): Set<string> => {
+  const own = COUNTRIES.find((c) => c.iso3 === iso3)?.sources ?? [];
+  return new Set(listing ? own.filter((s) => LISTING_SOURCES.includes(s)) : own);
+};
+const inList = (column: string) => `${column} IN (${LISTING_SOURCES.map((s) => `'${s}'`).join(",")})`;
+
 export async function sitemapHubRows(db?: D1Database): Promise<{ country: string; division: string; lastmod: string | null }[]> {
   if (!db) return [];
-  const rows = await db.prepare(`SELECT n.country AS country, substr(j.value, 1, 2) || '000000' AS division,
-    MAX(COALESCE(n.updated_at, n.published_at)) AS lastmod FROM notices n, json_each(n.cpv) j
-    WHERE n.country IS NOT NULL AND COALESCE(n.published_at, n.updated_at) >= date('now', '-30 days')
-    GROUP BY n.country, division HAVING COUNT(DISTINCT n.id) >= 5 ORDER BY n.country, division LIMIT 10000`).all<{ country: string; division: string; lastmod: string | null }>();
-  return rows.results;
+  const rows = await db.prepare(`SELECT n.country AS country, n.source AS source, substr(j.value, 1, 2) || '000000' AS division,
+    COUNT(DISTINCT n.id) AS c, MAX(COALESCE(n.updated_at, n.published_at)) AS lastmod FROM notices n, json_each(n.cpv) j
+    WHERE n.country IS NOT NULL AND ${inList("n.source")} AND ${SITEMAP_RECENT("n.")}
+    GROUP BY n.country, division, n.source LIMIT 40000`).all<{ country: string; source: string; division: string; c: number; lastmod: string | null }>();
+  const hubs = new Map<string, { country: string; division: string; lastmod: string | null; count: number }>();
+  for (const r of rows.results) {
+    if (!countrySources(r.country, true).has(r.source)) continue;
+    const key = `${r.country}:${r.division}`;
+    const hub = hubs.get(key) ?? { country: r.country, division: r.division, lastmod: null, count: 0 };
+    hub.count += Number(r.c);
+    if (r.lastmod && (!hub.lastmod || r.lastmod > hub.lastmod)) hub.lastmod = r.lastmod;
+    hubs.set(key, hub);
+  }
+  return [...hubs.values()].filter((h) => h.count >= 5)
+    .sort((a, b) => a.country.localeCompare(b.country) || a.division.localeCompare(b.division))
+    .map(({ country, division, lastmod }) => ({ country, division, lastmod }));
 }
 
 /**
- * Countries (ISO3) and CPV divisions with at least 5 notices in the last 30 days: the same window and
- * threshold the country and CPV pages use before they allow indexing. Null when no database is configured.
+ * Countries (ISO3) and CPV divisions with at least 5 notices: counted the way the country and CPV pages count
+ * before they allow indexing (see SITEMAP_RECENT). Null when no database is configured.
  */
 export async function sitemapListingCoverage(db?: D1Database): Promise<{ countries: Set<string>; divisions: Set<string> } | null> {
   if (!db) return null;
-  const recent = `COALESCE(published_at, updated_at) >= date('now', '-30 days')`;
   const [countries, divisions] = await Promise.all([
-    db.prepare(`SELECT country AS k FROM notices WHERE country IS NOT NULL AND ${recent} GROUP BY country HAVING COUNT(*) >= 5`).all<{ k: string }>(),
+    db.prepare(`SELECT country AS k, source AS s, COUNT(*) AS c FROM notices WHERE country IS NOT NULL AND ${SITEMAP_RECENT("")}
+      GROUP BY country, source`).all<{ k: string; s: string; c: number }>(),
     db.prepare(`SELECT substr(j.value, 1, 2) || '000000' AS k FROM notices n, json_each(n.cpv) j
-      WHERE ${recent.replace(/published_at|updated_at/g, (c) => `n.${c}`)} GROUP BY k HAVING COUNT(DISTINCT n.source || ':' || n.notice_id) >= 5`).all<{ k: string }>(),
+      WHERE ${inList("n.source")} AND ${SITEMAP_RECENT("n.")} GROUP BY k HAVING COUNT(DISTINCT n.source || ':' || n.notice_id) >= 5`).all<{ k: string }>(),
   ]);
-  return { countries: new Set(countries.results.map((r) => r.k)), divisions: new Set(divisions.results.map((r) => r.k)) };
+  const perCountry = new Map<string, number>();
+  for (const r of countries.results) if (countrySources(r.k, false).has(r.s)) perCountry.set(r.k, (perCountry.get(r.k) ?? 0) + Number(r.c));
+  return { countries: new Set([...perCountry].filter(([, c]) => c >= 5).map(([k]) => k)), divisions: new Set(divisions.results.map((r) => r.k)) };
 }
 
 /** Newest open notices read per country for "Related tenders". */

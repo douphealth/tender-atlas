@@ -81,6 +81,21 @@ describe("sitemap", () => {
     expect(new Set(urls).size).toBe(urls.length);
   });
 
+  it("counts listing pages the way the pages do: their own sources, published in the window", async () => {
+    const { db } = memoryDb();
+    const old = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
+    // Five TED notices for the UK: the UK pages read only the UK publisher, so they stay noindex and unlisted.
+    await upsertNotices(db, ["1", "2", "3", "4", "5"].map((n) => ({ ...notice(`uk${n}-2026`), country: "GBR" })));
+    // Five French notices, one published 30 days ago: it ages out within hours of a rebuild, so only four count.
+    await upsertNotices(db, ["1", "2", "3", "4"].map((n) => notice(`fr${n}-2026`)).concat({ ...notice("fr5-2026"), publishedAt: old }));
+    const urls = locs((await renderSitemap(db)).xml);
+    expect(urls).not.toContain("https://tenderatlas.shop/countries/gb/tenders");
+    expect(urls).not.toContain("https://tenderatlas.shop/countries/gb/cpv/45000000");
+    expect(urls).not.toContain("https://tenderatlas.shop/countries/fr/tenders");
+    expect(urls).not.toContain("https://tenderatlas.shop/countries/fr/cpv/45000000");
+    expect(urls).toContain("https://tenderatlas.shop/cpv/45000000");
+  });
+
   it("throws when the database fails, instead of returning a sitemap without notices", async () => {
     const { db, fail } = memoryDb();
     await upsertNotices(db, [notice("1-2026")]);
