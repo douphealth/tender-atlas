@@ -361,6 +361,15 @@ async function greekFeed(p: SearchParams) {
 }
 export async function greekNotice(id: string): Promise<Notice | null> {
   if (!/^[\w:./-]{2,100}$/.test(id)) return null;
+  // The register's search, filtered by reference number, is the reliable lookup: since December 2026 the
+  // single-notice endpoint (GET /notice/{id}) answers 500 for current notices. It remains a fallback.
+  try {
+    const s = await remoteJSON("https://cerpp.eprocurement.gov.gr/khmdhs-opendata/notice?page=0", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ referenceNumber: id }),
+    });
+    const hit = Array.isArray(s.content) ? s.content.find((x: any) => String(x?.referenceNumber) === id) : null;
+    if (hit) return greekMap(hit);
+  } catch { /* fall through to the single-notice endpoint */ }
   const d = await remoteJSON(`https://cerpp.eprocurement.gov.gr/khmdhs-opendata/notice/${encodeURIComponent(id)}`);
   return greekMap(d);
 }
