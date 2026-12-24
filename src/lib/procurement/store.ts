@@ -3,6 +3,7 @@ import { collect, cpvPrefix, type Env, type Notice, type SearchParams, type Sear
 import { officialEuroRates, toEur } from "./money";
 import { buyerSlug, reconcileNotices } from "./reconcile";
 import { sharedCached, STORED_TTL } from "./cache";
+import { divisions, LISTING_SOURCES, readWindow, storedBuyers, storedList, storeLists, type ArchiveWindow } from "./lists";
 
 export interface D1Statement {
   bind(...values: unknown[]): D1Statement;
@@ -26,6 +27,7 @@ export interface AtlasEnv extends Env {
 const dateAgo = (days: number) => new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
 const pageSize = 50;
 const json = (value: unknown) => JSON.stringify(value);
+interface StoredRow { payload: string; value_eur: number | null }
 const rowNotice = (row: { payload: string; value_eur?: number | null }): Notice => ({ ...JSON.parse(row.payload), valueEur: row.value_eur ?? null });
 
 // When each database was last found fresh, per isolate: the check runs before every stored search.
@@ -46,16 +48,16 @@ function ftsQuery(q: string): string {
   return (q.match(/[\p{L}\p{N}]+/gu) ?? []).slice(0, 8).map((term) => `"${term.replaceAll('"', "")}"*`).join(" AND ");
 }
 
-function filters(p: SearchParams, only: SourceKey[] | undefined, prefix: string): { sql: string; values: unknown[] } {
+function filters(p: SearchParams, sources: SourceKey[], prefix: string): { sql: string; values: unknown[] } {
   const where = [`${prefix}published_at >= ?`];
   const values: unknown[] = [dateAgo(p.days)];
-  const sources = (only ?? SOURCE_KEYS).filter((s) => p.source === "all" || p.source === s);
   if (sources.length) { where.push(`${prefix}source IN (${sources.map(() => "?").join(",")})`); values.push(...sources); }
   else where.push("0");
   if (p.country) { where.push(`${prefix}country = ?`); values.push(p.country); }
   if (p.cpv) {
-    const cpv = cpvPrefix(p.cpv);
-    where.push(`EXISTS (SELECT 1 FROM json_each(${prefix}cpv) WHERE substr(json_each.value, 1, ?) = ?)`); values.push(cpv.length, cpv);
+    // `cpv` holds a JSON list of eight-digit codes, so a code starts right after a quote. (json_each found the same
+    // notices, but D1 billed one more row for every code of every notice in the window.)
+    where.push(`instr(${prefix}cpv, ?) > 0`); values.push(`"${cpvPrefix(p.cpv)}`);
   }
   if (p.deadline === "48h" || p.deadline === "7d") {
     where.push(`${prefix}deadline_at >= date('now')`, `${prefix}deadline_at <= date('now', ?)`);
@@ -66,26 +68,46 @@ function filters(p: SearchParams, only: SourceKey[] | undefined, prefix: string)
   return { sql: where.join(" AND "), values };
 }
 
+/** The notices with these ids, in this order; null when one of them is not there (any more). */
+async function noticesById(db: D1Database, ids: string[]): Promise<StoredRow[] | null> {
+  if (!ids.length) return [];
+  const found = await db.prepare(`SELECT id, payload, value_eur FROM notices WHERE id IN (${ids.map(() => "?").join(",")})`).bind(...ids).all<StoredRow & { id: string }>();
+  const byId = new Map(found.results.map((row) => [row.id, row]));
+  const rows = ids.flatMap((id) => byId.get(id) ?? []);
+  return rows.length === ids.length ? rows : null;
+}
+
+/** Makes the stored listing pages and the ranked buyers (./lists.ts). Runs after each ingest; throws when the database fails. */
+export async function rebuildLists(db: D1Database, window?: ArchiveWindow): Promise<number> {
+  return storeLists(db, window ?? await readWindow(db), await rankBuyers(db, BUYERS_SHOWN));
+}
+
 export async function storedSearch(p: SearchParams, dbInput?: D1Database, only?: SourceKey[]): Promise<SearchResult | null> {
   const started = Date.now();
   const db = await usableDb(dbInput);
   if (!db) return null;
-  const f = filters(p, only, "n.");
+  const sources = (only ?? SOURCE_KEYS).filter((s) => p.source === "all" || p.source === s);
+  const f = filters(p, sources, "n.");
   const query = ftsQuery(p.q);
   const join = query ? "JOIN notices_fts f ON f.rowid = n.rowid" : "";
   const match = query ? " AND notices_fts MATCH ?" : "";
   const matchValues = query ? [query] : [];
+  // Country, CPV and country x CPV pages, the home page and /tenders: answered from the lists made at the ingest.
+  const plain = !query && p.deadline === "any" && p.minValueEur == null && p.maxValueEur == null;
+  const list = plain ? await storedList(db, { ...p, sources }, () => rebuildLists(db)) : null;
   try {
-    const count = await db.prepare(`SELECT COUNT(*) AS total FROM notices n ${join} WHERE ${f.sql}${match}`).bind(...f.values, ...matchValues).first<{ total: number }>();
-    const rows = await db.prepare(`SELECT n.payload, n.value_eur FROM notices n ${join} WHERE ${f.sql}${match} ORDER BY n.published_at DESC, n.id DESC LIMIT ? OFFSET ?`)
-      .bind(...f.values, ...matchValues, pageSize, (p.page - 1) * pageSize).all<{ payload: string; value_eur: number | null }>();
-    const items = reconcileNotices(rows.results.map(rowNotice));
+    // Without a current list, or with one that names a notice that is gone, ask the archive itself.
+    const kept = list?.ids ? await noticesById(db, list.ids) : null;
+    const total = list && (kept || !list.ids) ? list.total
+      : Number((await db.prepare(`SELECT COUNT(*) AS total FROM notices n ${join} WHERE ${f.sql}${match}`).bind(...f.values, ...matchValues).first<{ total: number }>())?.total ?? 0);
+    const rows = kept ?? (await db.prepare(`SELECT n.payload, n.value_eur FROM notices n ${join} WHERE ${f.sql}${match} ORDER BY n.published_at DESC, n.id DESC LIMIT ? OFFSET ?`)
+      .bind(...f.values, ...matchValues, pageSize, (p.page - 1) * pageSize).all<StoredRow>()).results;
+    const items = reconcileNotices(rows.map(rowNotice));
     const health: SearchResult["health"] = {};
-    for (const source of (only ?? SOURCE_KEYS).filter((s) => p.source === "all" || p.source === s)) {
+    for (const source of sources) {
       if (p.cpv && !SOURCES[source].supportsCpv) health[source] = { status: "excluded", count: 0, message: "Source does not use CPV codes" };
       else health[source] = { status: "ok", count: items.filter((n) => n.source === source).length, coverage: "Indexed official notices in your Cloudflare database" };
     }
-    const total = Number(count?.total ?? 0);
     return { items, health, fetchedAt: new Date().toISOString(), durationMs: Date.now() - started, params: p, storage: "database", total, pageSize, hasNext: p.page * pageSize < total };
   } catch (error) {
     console.error("Stored search failed; using live official sources", error);
@@ -168,8 +190,8 @@ export async function ingestIncremental(env: AtlasEnv): Promise<{ stored: number
   return { stored, sources: report };
 }
 
-// The three sitemap queries throw when D1 fails. They used to return an empty result instead, which
-// published a sitemap without a single notice whenever the database was unavailable. See ./sitemap.ts.
+// The sitemap's queries (this one and ./lists.ts readWindow) throw when D1 fails. They used to return an empty result
+// instead, which published a sitemap without a single notice whenever the database was unavailable. See ./sitemap.ts.
 export async function sitemapNoticeRows(db?: D1Database): Promise<{ source: string; notice_id: string; updated_at: string | null; published_at: string | null }[]> {
   if (!db) return [];
   const rows = await db.prepare(`SELECT source, notice_id, updated_at, published_at FROM notices
@@ -183,29 +205,27 @@ export async function sitemapNoticeRows(db?: D1Database): Promise<{ source: stri
 // by published_at within 30 days, from their own sources (routes/countries.*, routes/cpv.$code.tsx), at render
 // time; the sitemap is rebuilt every 6 hours. So it counts the same way over 29 days: a listed page keeps
 // clearing the 5-notice bar for at least a day after the rebuild.
-const LISTING_SOURCES: readonly SourceKey[] = ["ted", "fr", "gr", "uk"];
-const SITEMAP_RECENT = (p: string) => `${p}published_at >= date('now', '-29 days')`;
+const SITEMAP_DAYS = 29;
 /** The sources each country's pages read: all of them for /countries/x/tenders, LISTING_SOURCES only for x CPV. */
 const countrySources = (iso3: string, listing: boolean): Set<string> => {
   const own = COUNTRIES.find((c) => c.iso3 === iso3)?.sources ?? [];
   return new Set(listing ? own.filter((s) => LISTING_SOURCES.includes(s)) : own);
 };
-const inList = (column: string) => `${column} IN (${LISTING_SOURCES.map((s) => `'${s}'`).join(",")})`;
 
-export async function sitemapHubRows(db?: D1Database): Promise<{ country: string; division: string; lastmod: string | null }[]> {
-  if (!db) return [];
-  const rows = await db.prepare(`SELECT n.country AS country, n.source AS source, substr(j.value, 1, 2) || '000000' AS division,
-    COUNT(DISTINCT n.id) AS c, MAX(COALESCE(n.updated_at, n.published_at)) AS lastmod FROM notices n, json_each(n.cpv) j
-    WHERE n.country IS NOT NULL AND ${inList("n.source")} AND ${SITEMAP_RECENT("n.")}
-    GROUP BY n.country, division, n.source LIMIT 40000`).all<{ country: string; source: string; division: string; c: number; lastmod: string | null }>();
+/** Country x CPV pages with at least 5 notices, and the newest change in each. */
+export function sitemapHubs(window: ArchiveWindow): { country: string; division: string; lastmod: string | null }[] {
+  const since = dateAgo(SITEMAP_DAYS);
   const hubs = new Map<string, { country: string; division: string; lastmod: string | null; count: number }>();
-  for (const r of rows.results) {
-    if (!countrySources(r.country, true).has(r.source)) continue;
-    const key = `${r.country}:${r.division}`;
-    const hub = hubs.get(key) ?? { country: r.country, division: r.division, lastmod: null, count: 0 };
-    hub.count += Number(r.c);
-    if (r.lastmod && (!hub.lastmod || r.lastmod > hub.lastmod)) hub.lastmod = r.lastmod;
-    hubs.set(key, hub);
+  for (const r of window.rows) {
+    if (r.published_at < since || !r.country || !countrySources(r.country, true).has(r.source)) continue;
+    const changed = r.updated_at ?? r.published_at;
+    for (const d of divisions(r.cpv)) {
+      const key = `${r.country}:${d}`;
+      const hub = hubs.get(key) ?? { country: r.country, division: `${d}000000`, lastmod: null, count: 0 };
+      hub.count++;
+      if (!hub.lastmod || changed > hub.lastmod) hub.lastmod = changed;
+      hubs.set(key, hub);
+    }
   }
   return [...hubs.values()].filter((h) => h.count >= 5)
     .sort((a, b) => a.country.localeCompare(b.country) || a.division.localeCompare(b.division))
@@ -214,19 +234,18 @@ export async function sitemapHubRows(db?: D1Database): Promise<{ country: string
 
 /**
  * Countries (ISO3) and CPV divisions with at least 5 notices: counted the way the country and CPV pages count
- * before they allow indexing (see SITEMAP_RECENT). Null when no database is configured.
+ * before they allow indexing (see SITEMAP_DAYS).
  */
-export async function sitemapListingCoverage(db?: D1Database): Promise<{ countries: Set<string>; divisions: Set<string> } | null> {
-  if (!db) return null;
-  const [countries, divisions] = await Promise.all([
-    db.prepare(`SELECT country AS k, source AS s, COUNT(*) AS c FROM notices WHERE country IS NOT NULL AND ${SITEMAP_RECENT("")}
-      GROUP BY country, source`).all<{ k: string; s: string; c: number }>(),
-    db.prepare(`SELECT substr(j.value, 1, 2) || '000000' AS k FROM notices n, json_each(n.cpv) j
-      WHERE ${inList("n.source")} AND ${SITEMAP_RECENT("n.")} GROUP BY k HAVING COUNT(DISTINCT n.source || ':' || n.notice_id) >= 5`).all<{ k: string }>(),
-  ]);
-  const perCountry = new Map<string, number>();
-  for (const r of countries.results) if (countrySources(r.k, false).has(r.s)) perCountry.set(r.k, (perCountry.get(r.k) ?? 0) + Number(r.c));
-  return { countries: new Set([...perCountry].filter(([, c]) => c >= 5).map(([k]) => k)), divisions: new Set(divisions.results.map((r) => r.k)) };
+export function sitemapListingCoverage(window: ArchiveWindow): { countries: Set<string>; divisions: Set<string> } {
+  const since = dateAgo(SITEMAP_DAYS);
+  const perCountry = new Map<string, number>(), perDivision = new Map<string, number>();
+  for (const r of window.rows) {
+    if (r.published_at < since) continue;
+    if (r.country && countrySources(r.country, false).has(r.source)) perCountry.set(r.country, (perCountry.get(r.country) ?? 0) + 1);
+    if (LISTING_SOURCES.includes(r.source)) for (const d of divisions(r.cpv)) perDivision.set(d, (perDivision.get(d) ?? 0) + 1);
+  }
+  const enough = (counts: Map<string, number>) => [...counts].filter(([, c]) => c >= 5).map(([k]) => k);
+  return { countries: new Set(enough(perCountry)), divisions: new Set(enough(perDivision).map((d) => `${d}000000`)) };
 }
 
 /** Newest open notices read per country for "Related tenders". */
@@ -267,15 +286,26 @@ export async function relatedStored(n: { source: string; noticeId: string; buyer
 export interface BuyerSummary { slug: string; name: string; count: number; open: number; countries: number }
 export interface BuyerProfile extends BuyerSummary { notices: Notice[]; categories: { code: string; count: number }[]; disclosedValueEur: number | null }
 
-export async function listStoredBuyers(db: D1Database | undefined, limit = 200): Promise<BuyerSummary[] | null> {
+/** Buyers listed on /buyers. */
+const BUYERS_SHOWN = 200;
+
+/**
+ * The buyers with the most notices. Walks the whole archive: run at the ingest, not per page view. A slug ends in a
+ * hash of the buyer's name, so grouping by slug (in index order) is grouping by buyer.
+ */
+async function rankBuyers(db: D1Database, limit: number): Promise<BuyerSummary[]> {
+  const rows = await db.prepare(`SELECT buyer_slug AS slug, buyer AS name, COUNT(*) AS count,
+    SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END) AS open,
+    COUNT(DISTINCT country) AS countries FROM notices WHERE buyer IS NOT NULL AND buyer_slug IS NOT NULL
+    GROUP BY buyer_slug ORDER BY count DESC, buyer LIMIT ?`).bind(limit).all<BuyerSummary>();
+  return rows.results;
+}
+
+export async function listStoredBuyers(db: D1Database | undefined, limit = BUYERS_SHOWN): Promise<BuyerSummary[] | null> {
   if (!db) return null;
-  try {
-    const rows = await db.prepare(`SELECT buyer_slug AS slug, buyer AS name, COUNT(*) AS count,
-      SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END) AS open,
-      COUNT(DISTINCT country) AS countries FROM notices WHERE buyer IS NOT NULL AND buyer_slug IS NOT NULL
-      GROUP BY buyer_slug, buyer ORDER BY count DESC, buyer LIMIT ?`).bind(limit).all<BuyerSummary>();
-    return rows.results;
-  } catch { return null; }
+  const stored = limit <= BUYERS_SHOWN ? await storedBuyers<BuyerSummary>(db) : null;
+  if (stored) return stored.slice(0, limit);
+  try { return await rankBuyers(db, limit); } catch { return null; }
 }
 
 export async function storedBuyer(slug: string, db?: D1Database): Promise<BuyerProfile | null> {

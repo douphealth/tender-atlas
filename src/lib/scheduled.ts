@@ -8,17 +8,23 @@ export async function ingestIncremental(env: AtlasEnv) {
   return ingest(environment);
 }
 
-/** Rebuilds the stored sitemap after an ingest. Reports instead of throwing: the ingest itself succeeded. */
-export async function refreshSitemap(env: AtlasEnv): Promise<{ urls: number } | { error: string }> {
+/**
+ * Rebuilds what is kept between ingests: the sitemap, then the listing pages and ranked buyers, all from one read of
+ * the last 30 days. Reports instead of throwing: the ingest itself succeeded, and each part works without the other.
+ */
+export async function refreshStored(env: AtlasEnv): Promise<{ sitemap: { urls: number } | { error: string }; lists: { stored: number } | { error: string } }> {
   const db = env.DB ?? (cfBinding("DB") as unknown as AtlasEnv["DB"]);
-  if (!db) return { error: "Cloudflare D1 is not configured" };
-  try {
-    const { rebuildSitemap } = await import("./procurement/sitemap");
-    return { urls: (await rebuildSitemap(db)).urls };
-  } catch (error) {
-    console.error("Sitemap rebuild after ingest failed", error);
-    return { error: error instanceof Error ? error.message.slice(0, 120) : "Sitemap rebuild failed" };
-  }
+  if (!db) { const missing = { error: "Cloudflare D1 is not configured" }; return { sitemap: missing, lists: missing }; }
+  const failed = (what: string, error: unknown) => {
+    console.error(`${what} rebuild after ingest failed`, error);
+    return { error: error instanceof Error ? error.message.slice(0, 120) : `${what} rebuild failed` };
+  };
+  const [{ rebuildSitemap }, { rebuildLists }, { readWindow }] = await Promise.all([import("./procurement/sitemap"), import("./procurement/store"), import("./procurement/lists")]);
+  const window = await readWindow(db).catch(() => undefined); // each part then reads it itself, and reports its own failure
+  return {
+    sitemap: await rebuildSitemap(db, window).then((doc) => ({ urls: doc.urls }), (error) => failed("Sitemap", error)),
+    lists: await rebuildLists(db, window).then((stored) => ({ stored }), (error) => failed("Listing pages", error)),
+  };
 }
 
 export async function sendDueAlerts(env: AtlasEnv) {

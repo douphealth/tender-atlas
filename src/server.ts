@@ -54,10 +54,10 @@ function isH3SwallowedErrorBody(body: string): boolean {
 export default {
   async scheduled(event: { cron: string }, env: unknown, ctx: { waitUntil(promise: Promise<unknown>): void }) {
     setCfEnv(env);
-    const { ingestIncremental, refreshSitemap, sendDueAlerts } = await import("./lib/scheduled");
+    const { ingestIncremental, refreshStored, sendDueAlerts } = await import("./lib/scheduled");
     ctx.waitUntil((async () => {
       const environment = env as Parameters<typeof ingestIncremental>[0];
-      if (event.cron.startsWith("17")) { await ingestIncremental(environment); await refreshSitemap(environment); }
+      if (event.cron.startsWith("17")) { await ingestIncremental(environment); await refreshStored(environment); }
       else await sendDueAlerts(environment);
     })().catch((error) => console.error("Scheduled TenderAtlas job failed", error)));
   },

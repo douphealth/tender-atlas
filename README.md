@@ -43,6 +43,8 @@ The two cron expressions in the example run ingestion every six hours and confir
 
 Each ingest also rebuilds the stored sitemap (`site_cache`, migration `0004_site_cache.sql`), so `/sitemap.xml` reads a few rows instead of scanning every notice. Its `X-Sitemap-Source` header says where the copy came from: `stored`, `rebuilt`, `stale` or `last-good` (the last two mean the database did not answer). If no trustworthy copy exists it answers 503 with `Retry-After`.
 
+Each ingest also stores the answer of every country, CPV and country × CPV page, the home page, `/tenders` and `/buyers` in the same table (`src/lib/procurement/lists.ts`), so a page view reads about 100 rows instead of walking the 30-day window. The first page view after a deploy makes them if they are missing; until then, and whenever they are out of date, the pages run their queries.
+
 ## Configuration
 
 Secrets are set with `bunx wrangler secret put NAME`; never commit them.
