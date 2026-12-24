@@ -1,11 +1,12 @@
 // The XML sitemap, built from the stored archive and kept in D1 between ingests.
 //
-// Why it is stored: building it scans `notices` four times, and every crawler fetch used to do that.
+// Why it is stored: building it walks `notices` twice, and every crawler fetch used to do that.
 // Why it never shrinks on a failure: when D1 stops answering (for example the account's daily read cap),
 // the old code caught the error and published a sitemap of static pages only, so crawlers saw thousands
 // of URLs vanish and return within hours. Now a failure serves the last good copy, or says 503.
 import { COUNTRIES, CPV_DIVISIONS } from "./catalog";
-import { sitemapHubRows, sitemapListingCoverage, sitemapNoticeRows, type D1Database } from "./store";
+import { readWindow, type ArchiveWindow } from "./lists";
+import { sitemapHubs, sitemapListingCoverage, sitemapNoticeRows, type D1Database } from "./store";
 import { abs, SITE_URL } from "@/lib/site";
 
 const STATIC_PATHS = ["/", "/tenders", "/countries", "/cpv", "/buyers", "/alerts", "/methodology", "/pricing", "/privacy"];
@@ -27,9 +28,12 @@ const xmlEscape = (value: string) => value.replace(/[&<>"']/g, (c) => XML_ENTITI
  * Builds the sitemap from the database. Without a database (local dev, an install with no archive) it lists
  * the static pages and every country and CPV page. With one, a failed query throws: the caller decides
  * what to serve, and never mistakes "the database did not answer" for "there are no notices".
+ * `window` is given when the caller has read it already (the ingest also makes the listing pages from it).
  */
-export async function renderSitemap(db?: D1Database): Promise<SitemapDoc> {
-  const [notices, hubs, coverage] = await Promise.all([sitemapNoticeRows(db), sitemapHubRows(db), sitemapListingCoverage(db)]);
+export async function renderSitemap(db?: D1Database, window?: ArchiveWindow): Promise<SitemapDoc> {
+  const [notices, recent] = await Promise.all([sitemapNoticeRows(db), window ?? (db ? readWindow(db) : null)]);
+  const hubs = recent ? sitemapHubs(recent) : [];
+  const coverage = recent ? sitemapListingCoverage(recent) : null;
   // Only list country and CPV pages that clear their own noindex threshold (5+ notices in 30 days).
   const paths = [...STATIC_PATHS,
     ...COUNTRIES.filter((c) => !coverage || coverage.countries.has(c.iso3)).map((c) => `/countries/${c.iso2}/tenders`),
@@ -74,8 +78,8 @@ export async function readStoredSitemap(db: D1Database): Promise<(SitemapDoc & {
 }
 
 /** Rebuilds and stores the sitemap. Called after each ingest; throws when the database fails. */
-export async function rebuildSitemap(db: D1Database): Promise<SitemapDoc> {
-  const doc = await renderSitemap(db);
+export async function rebuildSitemap(db: D1Database, window?: ArchiveWindow): Promise<SitemapDoc> {
+  const doc = await renderSitemap(db, window);
   await storeSitemap(db, doc);
   return doc;
 }
