@@ -12,7 +12,12 @@ import { defineConfig } from "@lovable.dev/vite-tanstack-config";
 export default defineConfig({
   // Unique per build: part of the edge-cache key (src/lib/edge-cache.ts), so a deploy never serves
   // cached HTML that points at the previous build's asset files.
-  vite: { define: { __BUILD_ID__: JSON.stringify(Date.now().toString(36)) } },
+  vite: {
+    define: { __BUILD_ID__: JSON.stringify(Date.now().toString(36)) },
+    // The app is built first and packed for Cloudflare by Nitro after that. Only Nitro can ship a compiled WebAssembly
+    // module (src/lib/og-card.ts), so the first step leaves those imports as they are.
+    environments: { ssr: { build: { rollupOptions: { external: [/\.wasm\?module$/] } } } },
+  },
   tanstackStart: {
     // Redirect TanStack Start's bundled server entry to src/server.ts (our SSR error wrapper).
     // nitro/vite builds from this

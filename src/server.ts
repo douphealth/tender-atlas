@@ -76,7 +76,8 @@ export default {
         swr: 6 * 3600,
         sie: 7 * 86400,
         ttlFor: (p) => (p.startsWith("/tenders/") ? { ttl: 3600, swr: 86400 }
-          : p === "/sitemap.xml" ? { ttl: 3600, swr: 21600 } : null),
+          : p === "/sitemap.xml" ? { ttl: 3600, swr: 21600 }
+          : p.startsWith("/og/") ? { ttl: 86400, swr: 6 * 86400 } : null),
         skip: (p) => /^\/(api|app|alerts)(\/|$)/.test(p),
       }, async () => {
         const handler = await getServerEntry();
