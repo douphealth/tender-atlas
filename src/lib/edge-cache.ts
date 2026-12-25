@@ -1,7 +1,7 @@
 // Edge cache for server-rendered public HTML (Cloudflare Cache API), with stale-while-revalidate.
 // A page younger than `ttl` is served as is. Between `ttl` and `ttl + swr` the cached copy is served
 // immediately and re-rendered in the background, so visitors and crawlers almost never wait for a
-// full render. Only anonymous GET requests for HTML or XML that rendered with 200 and set no cookie are stored.
+// full render. Only anonymous GET requests for HTML, XML or a share picture that rendered with 200 and set no cookie are stored.
 // Past `ttl + swr` a copy is kept `sie` seconds more, and served only if the fresh render fails (5xx).
 
 // Unique per build (vite.config.ts `define`). Part of the cache key, so a deploy never serves HTML that
@@ -31,8 +31,9 @@ export async function withEdgeCache(request: Request, ctx: unknown, opts: Opts, 
 
   const store = async (response: Response): Promise<void> => {
     const type = response.headers.get("content-type") ?? "";
-    // HTML pages plus XML feeds (sitemap, RSS), whose D1 queries ran on every crawler fetch.
-    if (response.status !== 200 || !/text\/html|xml/.test(type) || response.headers.has("set-cookie")) return;
+    // HTML pages plus XML feeds (sitemap, RSS), whose D1 queries ran on every crawler fetch, and the share pictures
+    // (routes/og.tenders.$.tsx), which cost far more processor time than a page.
+    if (response.status !== 200 || !/text\/html|xml|image\/png/.test(type) || response.headers.has("set-cookie")) return;
     const stored = new Response(response.body, response);
     stored.headers.set("cache-control", `public, max-age=${ttl + swr + sie}`);
     stored.headers.set("x-cached-at", String(Date.now()));
