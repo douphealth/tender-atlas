@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Turnstile, TURNSTILE_SITE_KEY } from "./Turnstile";
+import { failText } from "./format";
 import { Button } from "@/components/ui/button";
 
 export function DossierForm({ notice = "" }: { notice?: string }) {
@@ -18,7 +19,7 @@ export function DossierForm({ notice = "" }: { notice?: string }) {
       const result = await response.json() as { ok?: boolean; id?: string; error?: string };
       if (!response.ok) throw new Error(result.error ?? "Your request could not be sent.");
       setRequestId(result.id ?? ""); setState("sent"); form.reset();
-    } catch (error) { setState("error"); setMessage(error instanceof Error ? error.message : "Your request could not be sent."); }
+    } catch (error) { setState("error"); setMessage(failText(error, "Your request could not be sent.")); }
   };
   return (
     <div className="self-start space-y-4 rounded-md border border-border bg-card p-6">

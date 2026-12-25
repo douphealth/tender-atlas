@@ -4,7 +4,7 @@ import { ArrowRight, Check, FileCheck2, LockKeyhole, LoaderCircle } from "lucide
 import { Button } from "@/components/ui/button";
 import { DOSSIER_OFFER, type DossierAvailability } from "@/lib/dossier/offer";
 import type { Notice } from "@/lib/procurement/sources";
-import { fmtDate } from "./format";
+import { failText, fmtDate } from "./format";
 import { Turnstile, TURNSTILE_SITE_KEY } from "./Turnstile";
 
 function newOrder() {
@@ -42,7 +42,7 @@ export function DossierOrder({ notice }: { notice: Notice }) {
       if (!response.ok || !result.url) throw new Error(result.error ?? "Checkout could not be opened.");
       if (new URL(result.url).hostname !== "checkout.stripe.com") throw new Error("Unexpected payment destination.");
       window.location.assign(result.url);
-    } catch (e) { setError(e instanceof Error ? e.message : "Checkout is unavailable."); setBusy(false); }
+    } catch (e) { setError(failText(e, "Checkout is unavailable.")); setBusy(false); }
   };
   return <section aria-labelledby="dossier-order-title" className="border-t-4 border-accent bg-card p-5 ring-1 ring-border">
     <div className="flex items-center justify-between gap-3"><span className="eyebrow">Bid decision · pilot</span><FileCheck2 aria-hidden className="size-5 text-accent" /></div>

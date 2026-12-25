@@ -42,7 +42,7 @@ function TendersPage() {
       <div className="mt-6"><SearchForm key={JSON.stringify(search)} initial={search} /></div>
       <div className="mt-4 flex flex-wrap items-center gap-3 text-sm">
         <SourceHealth result={data} />
-        {ws.ready && <button onClick={() => ws.saveSearch(search.q || "All tenders", Object.fromEntries(Object.entries(search).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])))} className="rounded-sm border border-border px-3 py-1.5 hover:bg-secondary">Save this search</button>}
+        <button disabled={!ws.ready} onClick={() => ws.saveSearch(search.q || "All tenders", Object.fromEntries(Object.entries(search).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])))} className="rounded-sm border border-border px-3 py-1.5 hover:bg-secondary">Save this search</button>
       </div>
       <div className="mt-6 flex items-center justify-between gap-3"><p className="text-sm text-muted-foreground">{data.total != null ? `${data.total.toLocaleString()} matching notices in current coverage` : `${data.items.length} notices returned`}</p>{page > 1 && <p className="font-mono text-xs">Page {page}</p>}</div>
       <div className="mt-3"><TenderList items={data.items} /></div>

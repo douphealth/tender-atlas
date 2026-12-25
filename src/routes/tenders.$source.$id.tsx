@@ -85,7 +85,7 @@ function TenderPage() {
 
       <div className="mt-6 flex flex-wrap gap-2">
         {n.url && <a href={n.url} target="_blank" rel="noopener noreferrer" className="rounded-sm bg-accent px-4 py-2 text-sm font-semibold text-accent-foreground">Open official notice ↗</a>}
-        {ws.ready && <button onClick={() => ws.toggle(n)} className="rounded-sm border border-border px-4 py-2 text-sm hover:bg-secondary">{ws.isSaved(n.id) ? "Saved ✓" : "Save to workspace"}</button>}
+        <button disabled={!ws.ready} onClick={() => ws.toggle(n)} className="rounded-sm border border-border px-4 py-2 text-sm hover:bg-secondary">{ws.isSaved(n.id) ? "Saved ✓" : "Save to workspace"}</button>
         {n.deadlineAt && <button onClick={ics} className="rounded-sm border border-border px-4 py-2 text-sm hover:bg-secondary">Add deadline to calendar</button>}
       </div>
 
