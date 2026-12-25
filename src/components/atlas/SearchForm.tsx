@@ -10,7 +10,7 @@ export type TenderSearch = {
 
 export function SearchForm({ initial = {}, compact }: { initial?: TenderSearch; compact?: boolean }) {
   const navigate = useNavigate();
-  const [f, setF] = useState<TenderSearch>({ days: 30, source: "all", deadline: "any", ...initial });
+  const [f, setF] = useState<TenderSearch>({ source: "all", deadline: "any", ...initial, days: initial.days ?? 30 });
   const set = (k: keyof TenderSearch) => (e: { target: { value: string } }) => setF((s) => ({ ...s, [k]: e.target.value }));
   const field = "h-11 rounded-sm border border-input bg-card px-3 text-sm outline-none transition focus:border-accent focus:ring-2 focus:ring-ring/20";
   return (

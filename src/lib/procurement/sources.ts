@@ -121,6 +121,13 @@ export function extractTimezone(raw: any): string | null {
   return m ? `UTC${m[1]}` : null;
 }
 const LANG_PREF = ["eng", "en", "ENG", "fra", "deu", "ell", "el"];
+// Some publishers send titles with HTML codes in them ("&#8220;"). Codes for < and > stay, so no tag can appear.
+const NAMED: Record<string, string> = { amp: "&", quot: '"', apos: "'", nbsp: " " };
+export const decodeCodes = (s: string) => s.replace(/&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|(amp|quot|apos|nbsp));/gi, (all, dec, hex, name) => {
+  if (name) return NAMED[name.toLowerCase()]!;
+  const n = dec ? Number(dec) : parseInt(hex, 16);
+  return n < 32 || n === 60 || n === 62 || n > 0x10ffff || (n >= 0xd800 && n <= 0xdfff) ? all : String.fromCodePoint(n);
+});
 export function text(x: any, max = 300): string {
   if (x == null) return "";
   if (Array.isArray(x)) return text(x[0], max);
@@ -128,7 +135,7 @@ export function text(x: any, max = 300): string {
     for (const k of LANG_PREF) if (x[k] != null) return text(x[k], max);
     return text(x.value ?? x.name ?? Object.values(x)[0], max);
   }
-  return String(x).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+  return decodeCodes(String(x).replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim().slice(0, max);
 }
 const amount = (x: any) => {
   const v = Number(String(Array.isArray(x) ? x[0] : x ?? "").replace(/\s/g, ""));

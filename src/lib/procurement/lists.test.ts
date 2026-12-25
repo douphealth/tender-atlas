@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { COUNTRIES, CPV_DIVISIONS, SOURCE_KEYS, type SourceKey } from "./catalog";
 import { LISTING_SOURCES, listDocs, readWindow } from "./lists";
 import { cpvPrefix, normalize, parseSearch, type Notice, type SearchParams } from "./sources";
-import { listStoredBuyers, rebuildLists, sitemapHubs, sitemapListingCoverage, storedSearch, upsertNotices, type D1Database, type D1Statement } from "./store";
+import { archiveTotals, listStoredBuyers, rebuildLists, sitemapHubs, sitemapListingCoverage, storedSearch, upsertNotices, type D1Database, type D1Statement } from "./store";
 
 class SqlStatement implements D1Statement {
   private values: unknown[] = [];
@@ -231,6 +231,24 @@ describe("stored listing pages", () => {
     expect(await listStoredBuyers(kept.db)).toEqual(ranked);
     expect(await listStoredBuyers(kept.db, 5)).toEqual(ranked!.slice(0, 5));
     expect(walks(kept.log)).toEqual([]);
+  });
+
+  it("gives the home page the totals that its links to the search show, or none", async () => {
+    const { kept } = await both();
+    // SQLite's date('now') does not follow this test's clock, so the due count is asked with that clock's dates.
+    const due = () => (kept.raw.prepare("SELECT COUNT(*) AS n FROM notices WHERE published_at >= ? AND deadline_at >= ? AND deadline_at <= ?")
+      .get(...[-30, 0, 7].map((d) => new Date(Date.now() + d * DAY).toISOString().slice(0, 10))) as { n: number }).n;
+    for (const later of [0, 4 * HOUR, 6 * HOUR, 12 * HOUR]) { // over midnight, before the next ingest
+      vi.setSystemTime(NOW + later);
+      kept.log.length = 0;
+      const totals = await archiveTotals(kept.db);
+      expect(walks(kept.log)).toEqual([]);
+      expect(totals).toEqual({ week: (await storedSearch(parseSearch({ days: 7 }), kept.db))!.total, due: due() });
+      expect(Math.min(totals!.week, totals!.due)).toBeGreaterThan(50);
+    }
+    kept.refuse(/site_cache/);
+    expect(await archiveTotals(kept.db)).toBeNull();
+    expect(await archiveTotals(undefined)).toBeNull();
   });
 
   it("stores rows that fit D1 (2 MB) for an archive several times today's size", async () => {

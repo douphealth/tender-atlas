@@ -32,11 +32,14 @@ const RETRY_MS = 3600_000;
 
 const PREFIX = "lists:v1:";
 const BUYERS_KEY = `${PREFIX}buyers`;
+const COUNTS_KEY = `${PREFIX}counts`;
+/** Days of deadlines kept for the count of notices due soon: the 7 days asked for, and what may pass until the next ingest. */
+const DUE_DAYS = 9;
 const TURN_KEY = "lists-turn:v1";
 const dateAgo = (days: number) => new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
 
 /** One notice of the window, as the lists and the sitemap's listing pages need it. */
-export interface WindowRow { source: SourceKey; notice_id: string; country: string | null; published_at: string; updated_at: string | null; cpv: string }
+export interface WindowRow { source: SourceKey; notice_id: string; country: string | null; published_at: string; updated_at: string | null; cpv: string; deadline_at?: string | null }
 export interface ArchiveWindow {
   /** MAX(last_seen_at) before the rows were read: anything ingested later makes these rows out of date. */
   seen: string | null;
@@ -48,7 +51,7 @@ export interface ArchiveWindow {
 export async function readWindow(db: D1Database): Promise<ArchiveWindow> {
   const from = dateAgo(LIST_DAYS);
   const stamp = await db.prepare("SELECT MAX(last_seen_at) AS seen FROM notices").first<{ seen: string | null }>();
-  const rows = await db.prepare("SELECT source, notice_id, country, published_at, updated_at, cpv FROM notices WHERE published_at >= ?").bind(from).all<WindowRow>();
+  const rows = await db.prepare("SELECT source, notice_id, country, published_at, updated_at, cpv, deadline_at FROM notices WHERE published_at >= ?").bind(from).all<WindowRow>();
   return { seen: stamp?.seen ?? null, from, rows: rows.results };
 }
 
@@ -108,13 +111,25 @@ export function listDocs(window: ArchiveWindow): [string, string][] {
   });
 }
 
-/** Stores the lists of this window and the ranked buyers, all or nothing. Throws when the database fails. */
+/** For the two totals on the home page: notices per publication day, and those with a near deadline per publication day and deadline. */
+interface Counts { seen: string; from: string; until: string; days: [string, number][]; due: [string, string, number][] }
+function countsDoc(window: ArchiveWindow, now = Date.now()): Counts {
+  const today = new Date(now).toISOString().slice(0, 10), until = new Date(now + DUE_DAYS * 86400000).toISOString().slice(0, 10);
+  const days = new Map<string, number>(), due = new Map<string, number>();
+  for (const { published_at: day, deadline_at: deadline } of window.rows) {
+    days.set(day, (days.get(day) ?? 0) + 1);
+    if (deadline && deadline >= today && deadline <= until) due.set(`${day} ${deadline}`, (due.get(`${day} ${deadline}`) ?? 0) + 1);
+  }
+  return { seen: window.seen!, from: window.from, until, days: [...days], due: [...due].map(([key, n]) => { const [day, deadline] = key.split(" ") as [string, string]; return [day, deadline, n]; }) };
+}
+
+/** Stores the lists of this window, the ranked buyers and the counts for the two totals, all or nothing. Throws when the database fails. */
 export async function storeLists(db: D1Database, window: ArchiveWindow, buyers: unknown[]): Promise<number> {
   const docs = listDocs(window);
   if (!docs.length) return 0; // an empty archive: the live publishers answer
   const now = new Date().toISOString();
   const put = "INSERT INTO site_cache (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at";
-  await db.batch([...docs, [BUYERS_KEY, JSON.stringify({ seen: window.seen, buyers })] as const].map(([key, value]) => db.prepare(put).bind(key, value, now)));
+  await db.batch([...docs, [BUYERS_KEY, JSON.stringify({ seen: window.seen, buyers })] as const, [COUNTS_KEY, JSON.stringify(countsDoc(window))] as const].map(([key, value]) => db.prepare(put).bind(key, value, now)));
   return docs.length;
 }
 
@@ -172,4 +187,31 @@ export async function storedList(db: D1Database, q: ListQuery, rebuild: () => Pr
 /** The ranked buyers kept at the last ingest, or null when there is no current copy. Never throws. */
 export async function storedBuyers<T>(db: D1Database, now = Date.now()): Promise<T[] | null> {
   try { return (await readCopy<{ seen: string; buyers: T[] }>(db, BUYERS_KEY, now)).copy?.buyers ?? null; } catch { return null; }
+}
+
+export interface ArchiveTotals {
+  /** What /tenders?days=7 finds. */
+  week: number;
+  /** What /tenders?deadline=7d finds: a deadline within 7 days, published in the last 30. */
+  due: number;
+}
+/** The two totals of the home page from the last ingest, or null when there is no current copy. Never throws. */
+export async function storedTotals(db: D1Database, rebuild: () => Promise<unknown>, now = Date.now()): Promise<ArchiveTotals | null> {
+  try {
+    let found = await readCopy<Counts>(db, COUNTS_KEY, now);
+    if (found.state === "outdated" && (await takeTurn(db, now))) {
+      await rebuild();
+      found = await readCopy<Counts>(db, COUNTS_KEY, now);
+    }
+    const { copy } = found;
+    const day = (offset: number) => new Date(now + offset * 86400000).toISOString().slice(0, 10);
+    if (!copy || copy.from > day(-LIST_DAYS) || copy.until < day(7)) return null;
+    return {
+      week: copy.days.reduce((sum, [published, n]) => (published >= day(-7) ? sum + n : sum), 0),
+      due: copy.due.reduce((sum, [published, deadline, n]) => (published >= day(-LIST_DAYS) && deadline >= day(0) && deadline <= day(7) ? sum + n : sum), 0),
+    };
+  } catch (error) {
+    console.error("Stored totals unavailable", error);
+    return null;
+  }
 }

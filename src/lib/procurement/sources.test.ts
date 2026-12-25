@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cpvCodes, cpvMatches, dateOnly, formatCpv, isIndexable, mapWorldBankStage, normalize, parseSearch, tedQuery } from "./sources";
+import { cpvCodes, cpvMatches, dateOnly, formatCpv, isIndexable, mapWorldBankStage, normalize, parseSearch, tedQuery, text } from "./sources";
 
 describe("procurement rules", () => {
   it("validates CPV check digits", () => {
@@ -33,6 +33,11 @@ describe("procurement rules", () => {
   it("builds TED queries with country and CPV", () => {
     expect(tedQuery({ q: "", country: "DEU", days: 7, cpv: "72000000-5" })).toContain("buyer-country = DEU AND classification-cpv = 72000000");
     expect(tedQuery({ q: "", country: "", days: 7, cpv: "" })).toMatch(/SORT BY publication-date DESC$/);
+  });
+  it("turns HTML codes in titles into signs, but never into a tag", () => {
+    expect(text("il &#8220;servizio dell&#8217;ATO 3&#8221;")).toBe("il \u201cservizio dell\u2019ATO 3\u201d");
+    expect(text("A &amp; B&nbsp;C &#x20AC;")).toBe("A & B C \u20ac");
+    expect(text("&#60;script&#62; &lt;b&gt; &amp;lt;i&amp;gt;")).not.toMatch(/[<>]/);
   });
   it("does not index thin notices", () => {
     expect(isIndexable(normalize({ source: "ted", noticeId: "1-2026", title: "X", url: "https://ted.europa.eu" }))).toBe(false);

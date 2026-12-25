@@ -37,9 +37,9 @@ function CountryPage() {
         {result.items.length} notices published in the last 30 days were returned by {country.sources.map((s) => SOURCES[s].label).join(" and ")}; {open.length} still list a future deadline.
       </p>
       <div className="mt-8 grid gap-8 lg:grid-cols-[1fr_18rem]">
-        <div className="space-y-3"><TenderList items={result.items} /><SourceHealth result={result} /></div>
+        <div className="min-w-0 space-y-3"><TenderList items={result.items} /><SourceHealth result={result} /></div>
         {top.length > 0 && (
-          <aside className="rounded-md border border-border bg-card p-5">
+          <aside className="min-w-0 rounded-md border border-border bg-card p-5">
             <h2 className="text-lg font-semibold">Most active buyers</h2>
             <ol className="mt-3 space-y-2 text-sm">{top.map(([b, c]) => <li key={b} className="flex justify-between gap-2"><Link to="/buyers/$slug" params={{ slug: buyerSlug(b) }} className="truncate hover:text-accent">{b}</Link><span className="font-mono text-muted-foreground">{c}</span></li>)}</ol>
             <p className="mt-3 text-xs text-muted-foreground">Counted from the notices on this page only.</p>

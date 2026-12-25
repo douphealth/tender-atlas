@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowRight, ArrowUpRight, BellRing, FileCheck2, Link2, Radio, ShieldCheck } from "lucide-react";
-import { searchTenders } from "@/lib/procurement/api";
+import { getTotals, searchTenders } from "@/lib/procurement/api";
 import { COUNTRIES, CPV_DIVISIONS, SOURCES, SOURCE_KEYS, countryByIso3 } from "@/lib/procurement/catalog";
 import { TenderList, SourceHealth } from "@/components/atlas/TenderList";
 import { SearchForm } from "@/components/atlas/SearchForm";
@@ -9,7 +9,11 @@ import { pageHead } from "@/lib/seo";
 import { abs } from "@/lib/site";
 
 export const Route = createFileRoute("/")({
-  loader: () => searchTenders({ data: { days: 7, only: ["ted", "fr", "wb"] } }),
+  loader: async () => {
+    const newest = await searchTenders({ data: { days: 7, only: ["ted", "fr", "wb"] } });
+    // After the search, not beside it: when the stored lists are missing, the search makes them for both.
+    return { ...newest, totals: await getTotals().catch(() => null) };
+  },
   head: () => pageHead({
     title: "TenderAtlas — Live public tenders from official procurement sources",
     description: "Find open public tenders across Europe, the UK, France, Greece, the US and World Bank projects. Every notice links to its official publisher.",
@@ -56,11 +60,14 @@ function Home() {
   const responding = health.filter((h) => h?.status === "ok").length;
   const retrieved = new Date(data.fetchedAt).toISOString().slice(11, 16);
 
+  // The page loads the newest notices only. A total comes from the whole archive; without it the page says what it counted.
+  const { totals } = data;
+  const loaded = `of the ${items.length} newest`;
   const stats = [
-    { value: items.length, label: "notices read", sub: "published in the last 7 days" },
-    { value: openAll.length, label: "open for bids", sub: "deadline not yet passed" },
-    { value: within7, label: "closing soon", sub: "due within 7 days" },
-    { value: countryCount.size, label: "countries", sub: "in this week's notices" },
+    totals ? { value: totals.week, label: "notices found", sub: "published in the last 7 days" } : { value: items.length, label: "notices read", sub: "the newest of the last 7 days" },
+    { value: openAll.length, label: "open for bids", sub: loaded },
+    totals ? { value: totals.due, label: "closing soon", sub: "due within 7 days" } : { value: within7, label: "closing soon", sub: `due within 7 days, ${loaded}` },
+    { value: countryCount.size, label: "countries", sub: `in the ${items.length} newest` },
   ];
 
   return (
@@ -127,12 +134,12 @@ function Home() {
                 </dl>
                 {withValue > 0 && (
                   <p className="relative mt-4 text-sm text-primary-foreground/75">
-                    <span className="font-mono text-base font-semibold text-primary-foreground">€{compact.format(valueEur)}</span> stated across the {withValue.toLocaleString("en-GB")} notices that publish a value <span className="text-primary-foreground/55">(indicative ECB conversion)</span>.
+                    <span className="font-mono text-base font-semibold text-primary-foreground">€{compact.format(valueEur)}</span> stated in {withValue.toLocaleString("en-GB")} of the {items.length} newest notices <span className="text-primary-foreground/55">(indicative ECB conversion)</span>.
                   </p>
                 )}
                 {closing.length > 0 && (
                   <div className="relative mt-6">
-                    <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-primary-foreground/60">Closing soonest</p>
+                    <p className="flex items-center justify-between gap-3 font-mono text-[11px] uppercase tracking-[0.16em] text-primary-foreground/60"><span>Closing first {loaded}</span><Link to="/tenders" search={{ deadline: "7d" }} className="shrink-0 underline underline-offset-4 hover:text-primary-foreground">All due in 7 days</Link></p>
                     <ol className="mt-2 divide-y divide-primary-foreground/10">
                       {closing.slice(0, 3).map(({ n, left }) => (
                         <li key={n.id} className="py-2.5">
@@ -218,7 +225,7 @@ function Home() {
                     </span>
                     <span className="mt-4 text-sm font-medium leading-snug">{d.name}</span>
                     <span className="mt-auto pt-3 font-mono text-[11px] text-muted-foreground">
-                      CPV {code}{count > 0 ? ` · ${count} this week` : ""}
+                      CPV {code}{count > 0 ? ` · ${count} ${loaded}` : ""}
                     </span>
                   </Link>
                 </li>
@@ -245,13 +252,13 @@ function Home() {
                 <Link to="/countries/$code/tenders" params={{ code: c.iso2 }} className="lift group flex items-center gap-3 rounded-md border border-border bg-card px-3 py-2.5">
                   <span className="grid h-7 w-9 shrink-0 place-items-center rounded-sm bg-primary font-mono text-[11px] font-semibold uppercase text-primary-foreground transition group-hover:bg-accent">{c.iso2}</span>
                   <span className="min-w-0 flex-1 truncate text-sm font-medium">{c.name}</span>
-                  {count > 0 && <span className="shrink-0 font-mono text-[11px] text-muted-foreground" title={`${count} in this week's notices`}>{count}</span>}
+                  {count > 0 && <span className="shrink-0 font-mono text-[11px] text-muted-foreground" title={`${count} ${loaded}`}>{count}</span>}
                 </Link>
               </li>
             );
           })}
         </ul>
-        <p className="mt-3 text-xs text-muted-foreground">Numbers show how many of this week&apos;s loaded notices come from each country.</p>
+        <p className="mt-3 text-xs text-muted-foreground">Numbers show how many of the {items.length} newest notices come from each country, not all its tenders.</p>
       </section>
 
       {/* ---------- Sources ---------- */}

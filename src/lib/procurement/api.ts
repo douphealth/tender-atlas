@@ -3,7 +3,8 @@ import { cfBinding } from "@/lib/cf-env";
 import { cached, FALLBACK_TTL, sharedCached, STORED_TTL } from "./cache";
 import { fetchNotice, parseSearch, type SearchResult } from "./sources";
 import type { SourceKey } from "./catalog";
-import { relatedStored, resolveNotice, searchWithStore, type AtlasEnv } from "./store";
+import type { ArchiveTotals } from "./lists";
+import { archiveTotals, relatedStored, resolveNotice, searchWithStore, type AtlasEnv } from "./store";
 
 const env = (): AtlasEnv => ({
   SAM_GOV_API_KEY: process.env["SAM_GOV_API_KEY"],
@@ -18,6 +19,10 @@ export const searchTenders = createServerFn({ method: "GET" })
     // Stored results are reused until well into the next ingest window; a live fallback only for minutes.
     return sharedCached(`s:${JSON.stringify(p)}:${only?.join(",") ?? ""}`, (r: SearchResult) => (r.storage === "database" ? STORED_TTL : FALLBACK_TTL), () => searchWithStore(p, env(), only));
   });
+
+/** The two totals of the home page; null when the archive cannot be asked, and then the page must not show a total. */
+export const getTotals = createServerFn({ method: "GET" })
+  .handler(async (): Promise<ArchiveTotals | null> => sharedCached("totals", (t: ArchiveTotals | null) => (t ? STORED_TTL : FALLBACK_TTL), () => archiveTotals(env().DB)));
 
 export const getTender = createServerFn({ method: "GET" })
   .inputValidator((input: { source: string; id: string }) => ({ source: String(input.source), id: String(input.id).slice(0, 160) }))

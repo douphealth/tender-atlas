@@ -3,7 +3,7 @@ import { collect, cpvPrefix, type Env, type Notice, type SearchParams, type Sear
 import { officialEuroRates, toEur } from "./money";
 import { buyerSlug, reconcileNotices } from "./reconcile";
 import { sharedCached, STORED_TTL } from "./cache";
-import { divisions, LISTING_SOURCES, readWindow, storedBuyers, storedList, storeLists, type ArchiveWindow } from "./lists";
+import { divisions, LISTING_SOURCES, readWindow, storedBuyers, storedList, storedTotals, storeLists, type ArchiveTotals, type ArchiveWindow } from "./lists";
 
 export interface D1Statement {
   bind(...values: unknown[]): D1Statement;
@@ -80,6 +80,12 @@ async function noticesById(db: D1Database, ids: string[]): Promise<StoredRow[] |
 /** Makes the stored listing pages and the ranked buyers (./lists.ts). Runs after each ingest; throws when the database fails. */
 export async function rebuildLists(db: D1Database, window?: ArchiveWindow): Promise<number> {
   return storeLists(db, window ?? await readWindow(db), await rankBuyers(db, BUYERS_SHOWN));
+}
+
+/** How many notices the search finds for the last 7 days and for deadlines within 7 days; null when the archive cannot say. */
+export async function archiveTotals(dbInput?: D1Database): Promise<ArchiveTotals | null> {
+  const db = await usableDb(dbInput);
+  return db && storedTotals(db, () => rebuildLists(db));
 }
 
 export async function storedSearch(p: SearchParams, dbInput?: D1Database, only?: SourceKey[]): Promise<SearchResult | null> {
