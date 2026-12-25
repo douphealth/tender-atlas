@@ -15,6 +15,13 @@ jobs:
           CRON_SECRET: ${{ secrets.TENDER_ATLAS_CRON_SECRET }}
         run: |
           if [ -z "$CRON_SECRET" ]; then echo "TENDER_ATLAS_CRON_SECRET is not set; skipping."; exit 0; fi
-          code=$(curl -sS -o body.json -w "%{http_code}" -X POST "https://tenderatlas.shop/api/public/ingest" -H "Authorization: Bearer $CRON_SECRET" --max-time 300)
-          echo "HTTP $code"; cat body.json; echo
-          [ "$code" -lt 400 ]
+          # Now and then Cloudflare stops the call for using too much processor time (503, error 1102).
+          # The ingestion is incremental, so asking again is safe. Only server errors are tried again.
+          for try in 1 2 3; do
+            code=$(curl -sS -o body.json -w "%{http_code}" -X POST "https://tenderatlas.shop/api/public/ingest" -H "Authorization: Bearer $CRON_SECRET" --max-time 150) || true
+            echo "Try $try: HTTP $code"; cat body.json 2>/dev/null || true; echo
+            if [ "$code" -ge 200 ] && [ "$code" -lt 400 ]; then exit 0; fi
+            if [ "$code" -ge 400 ] && [ "$code" -lt 500 ]; then exit 1; fi
+            if [ "$try" -lt 3 ]; then sleep 40; fi
+          done
+          exit 1
