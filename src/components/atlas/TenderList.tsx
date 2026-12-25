@@ -6,10 +6,12 @@ import { daysLeft, fmtDate, fmtMoney } from "./format";
 
 export function StatusPill({ n }: { n: Notice }) {
   const left = daysLeft(n.deadlineAt);
-  const label = n.status === "awarded" ? "Awarded" : n.status === "cancelled" ? "Cancelled" : n.status === "deadline-passed" ? "Deadline passed"
+  // A kept copy of a page or of a saved notice can still say "open" on the day after its deadline.
+  const status = n.status === "open" && left != null && left < 0 ? "deadline-passed" : n.status;
+  const label = status === "awarded" ? "Awarded" : status === "cancelled" ? "Cancelled" : status === "deadline-passed" ? "Deadline passed"
     : left != null ? (left <= 0 ? "Closes today" : `${left} day${left === 1 ? "" : "s"} left`) : n.stage === "planning" ? "Planning" : "Deadline unknown";
-  const tone = n.status === "open" && left != null && left <= 7 ? "bg-accent text-accent-foreground"
-    : n.status === "open" ? "bg-success text-success-foreground" : "bg-muted text-muted-foreground";
+  const tone = status === "open" && left != null && left <= 7 ? "bg-accent text-accent-foreground"
+    : status === "open" ? "bg-success text-success-foreground" : "bg-muted text-muted-foreground";
   return <span className={`inline-flex shrink-0 items-center rounded-sm px-2 py-0.5 font-mono text-[11px] ${tone}`}>{label}</span>;
 }
 

@@ -38,7 +38,7 @@ function Workspace() {
                     <Link to="/tenders/$source/$id" params={{ source: n.source, id: n.noticeId }} className="font-medium hover:underline">{n.title}</Link>
                     <p className="truncate text-sm text-muted-foreground">{n.buyer ?? "Buyer not disclosed"}</p>
                   </div>
-                  <div className="text-sm">{fmtDate(n.deadlineAt)}{left != null && left >= 0 && <span className="block text-xs text-accent">{left} days left</span>}</div>
+                  <div className="text-sm">{fmtDate(n.deadlineAt)}{left != null && left >= 0 && <span className="block text-xs text-accent">{left === 0 ? "Closes today" : `${left} day${left === 1 ? "" : "s"} left`}</span>}</div>
                   <div className="flex gap-2">
                     <select aria-label="Pipeline stage" value={n.stage} onChange={(e) => ws.update(n.id, { stage: e.target.value })} className="h-9 rounded-sm border border-input bg-background px-2 text-sm">{STAGES.map((s) => <option key={s}>{s}</option>)}</select>
                     <input aria-label="Note" placeholder="Note" defaultValue={n.note} onBlur={(e) => ws.update(n.id, { note: e.target.value })} className="h-9 min-w-0 flex-1 rounded-sm border border-input bg-background px-2 text-sm" />

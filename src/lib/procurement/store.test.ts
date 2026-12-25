@@ -68,6 +68,29 @@ describe("stored directory search", () => {
   });
 });
 
+describe("deadlines that end between two ingests", () => {
+  const day = (n: number) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+  // Stored while it was open: the payload keeps "open" until a publisher sends the notice again.
+  const stored = (id: string, deadlineAt: string): Notice => ({ ...notice(id, `Notice ${id}`), buyer: `Buyer ${id}`, country: "ITA", deadlineAt, status: "open" });
+
+  it("lists a notice as open up to its last day and as passed after it", async () => {
+    const db = memoryDb();
+    await upsertNotices(db, [stored("1-2026", day(-1)), stored("2-2026", day(0)), stored("3-2026", day(5))]);
+    const found = await storedSearch(parseSearch({ q: "notice" }), db);
+    expect(Object.fromEntries((found?.items ?? []).map((n) => [n.noticeId, n.status]))).toEqual({ "1-2026": "deadline-passed", "2-2026": "open", "3-2026": "open" });
+  });
+
+  it("does not count or suggest passed notices as open", async () => {
+    const db = memoryDb();
+    await upsertNotices(db, [stored("1-2026", day(-1)), stored("2-2026", day(0)), stored("3-2026", day(5))]);
+    expect(Object.fromEntries(((await listStoredBuyers(db)) ?? []).map((b) => [b.name, b.open]))).toEqual({ "Buyer 1-2026": 0, "Buyer 2-2026": 1, "Buyer 3-2026": 1 });
+    for (const cpv of [["45000000"], []]) {
+      const related = await relatedStored({ source: "ted", noticeId: "3-2026", buyer: null, country: "ITA", cpv }, db);
+      expect(related.map((n) => n.noticeId)).toEqual(["2-2026"]);
+    }
+  });
+});
+
 describe("D1 read cost", () => {
   // D1 bills rows read; the free plan's daily cap is shared by every database on the account.
   const plan = (db: DatabaseSync, sql: string) => (db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as { detail: string }[]).map((r) => r.detail).join(" | ");

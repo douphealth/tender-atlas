@@ -28,7 +28,12 @@ const dateAgo = (days: number) => new Date(Date.now() - days * 86400000).toISOSt
 const pageSize = 50;
 const json = (value: unknown) => JSON.stringify(value);
 interface StoredRow { payload: string; value_eur: number | null }
-const rowNotice = (row: { payload: string; value_eur?: number | null }): Notice => ({ ...JSON.parse(row.payload), valueEur: row.value_eur ?? null });
+/** A stored notice. Its status is from the last ingest that brought it, so a deadline that is over since then is applied here. */
+function rowNotice(row: { payload: string; value_eur?: number | null }): Notice {
+  const n: Notice = { ...JSON.parse(row.payload), valueEur: row.value_eur ?? null };
+  if (n.status === "open" && n.deadlineAt && n.deadlineAt < dateAgo(0)) n.status = "deadline-passed";
+  return n;
+}
 
 // When each database was last found fresh, per isolate: the check runs before every stored search.
 const freshCheckedAt = new WeakMap<D1Database, number>();
@@ -283,7 +288,7 @@ export async function relatedStored(n: { source: string; noticeId: string; buyer
       const rows = await sharedCached(`open:${country}`, STORED_TTL, async () => (await db.prepare(
         "SELECT payload, value_eur FROM notices WHERE country = ? AND status = 'open' ORDER BY published_at DESC LIMIT ?")
         .bind(country, RELATED_POOL).all<{ payload: string; value_eur: number | null }>()).results);
-      take(division ? rows.filter((r) => rowNotice(r).cpv.some((code) => code.slice(0, 2) === division)) : rows);
+      take(rows.filter((r) => { const x = rowNotice(r); return x.status === "open" && (!division || x.cpv.some((code) => code.slice(0, 2) === division)); }));
     }
     return out;
   } catch { return []; }
@@ -301,7 +306,7 @@ const BUYERS_SHOWN = 200;
  */
 async function rankBuyers(db: D1Database, limit: number): Promise<BuyerSummary[]> {
   const rows = await db.prepare(`SELECT buyer_slug AS slug, buyer AS name, COUNT(*) AS count,
-    SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END) AS open,
+    SUM(CASE WHEN status = 'open' AND (deadline_at IS NULL OR deadline_at >= date('now')) THEN 1 ELSE 0 END) AS open,
     COUNT(DISTINCT country) AS countries FROM notices WHERE buyer IS NOT NULL AND buyer_slug IS NOT NULL
     GROUP BY buyer_slug ORDER BY count DESC, buyer LIMIT ?`).bind(limit).all<BuyerSummary>();
   return rows.results;
