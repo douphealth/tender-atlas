@@ -21,7 +21,9 @@ export function Turnstile({ onToken }: { onToken?: (token: string) => void }) {
     const timer = setInterval(() => {
       const turnstile = api();
       if (!turnstile || !container.current || widget) return;
-      widget = turnstile.render(container.current, { sitekey: TURNSTILE_SITE_KEY, theme: "light", size: "flexible", callback: (token: string) => callback.current?.(token), "expired-callback": () => callback.current?.(""), "error-callback": () => callback.current?.("") });
+      widget = turnstile.render(container.current, { sitekey: TURNSTILE_SITE_KEY, theme: "light",
+        // The flexible check box is never narrower than 300 px, too wide for a card on a small phone.
+        size: container.current.clientWidth < 300 ? "compact" : "flexible", callback: (token: string) => callback.current?.(token), "expired-callback": () => callback.current?.(""), "error-callback": () => callback.current?.("") });
       clearInterval(timer);
     }, 100);
     return () => { clearInterval(timer); if (widget) api()?.remove(widget); };

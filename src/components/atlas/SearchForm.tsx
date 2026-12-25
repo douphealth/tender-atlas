@@ -10,6 +10,10 @@ export type TenderSearch = {
 
 export function SearchForm({ initial = {}, compact }: { initial?: TenderSearch; compact?: boolean }) {
   const navigate = useNavigate();
+  // On a phone the filters wait behind a button. Open, they push the results off the screen.
+  const [more, setMore] = useState(false);
+  const active = [initial.source && initial.source !== "all", initial.country, initial.days && initial.days !== 30, initial.cpv,
+    initial.deadline && initial.deadline !== "any", initial.minValueEur != null, initial.maxValueEur != null].filter(Boolean).length;
   const [f, setF] = useState<TenderSearch>({ source: "all", deadline: "any", ...initial, days: initial.days ?? 30 });
   const set = (k: keyof TenderSearch) => (e: { target: { value: string } }) => setF((s) => ({ ...s, [k]: e.target.value }));
   const field = "h-11 rounded-sm border border-input bg-card px-3 text-sm outline-none transition focus:border-accent focus:ring-2 focus:ring-ring/20";
@@ -33,7 +37,13 @@ export function SearchForm({ initial = {}, compact }: { initial?: TenderSearch; 
       <input id="tender-keywords" name="q" placeholder="Keywords, buyer or service — e.g. road maintenance, cybersecurity…" value={f.q ?? ""} onChange={set("q")} className={`${field} w-full`} />
       <button className="h-11 rounded-sm bg-accent px-6 text-sm font-semibold text-accent-foreground transition hover:opacity-90">Search tenders</button>
       {!compact && (
-        <div className="grid gap-3 sm:col-span-2">
+        <button type="button" aria-expanded={more} aria-controls="tender-filters" onClick={() => setMore(!more)}
+          className="h-11 rounded-sm border border-input bg-card px-6 text-sm font-medium sm:hidden">
+          {more ? "Fewer filters" : active ? `More filters (${active} on)` : "More filters"}
+        </button>
+      )}
+      {!compact && (
+        <div id="tender-filters" className={`${more ? "grid" : "hidden"} gap-3 sm:col-span-2 sm:grid`}>
           <div className="grid gap-2 sm:grid-cols-4">
             <select name="source" aria-label="Source" value={f.source} onChange={set("source")} className={field}>
               <option value="all">All sources</option>

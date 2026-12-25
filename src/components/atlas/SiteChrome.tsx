@@ -1,4 +1,5 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useRouterState } from "@tanstack/react-router";
+import { useEffect, useRef } from "react";
 
 const NAV = [
   { to: "/tenders", label: "Tenders" },
@@ -10,15 +11,22 @@ const NAV = [
   { to: "/pricing", label: "Dossiers" },
 ] as const;
 
+// Narrow screens: the menu has a line of its own under the name. While the page scrolls, only that line stays.
 export function SiteHeader() {
+  const nav = useRef<HTMLElement>(null);
+  const path = useRouterState({ select: (s) => s.location.pathname });
+  useEffect(() => {
+    const here = nav.current?.querySelector<HTMLElement>("[data-status=active]");
+    if (nav.current && here) nav.current.scrollLeft = here.offsetLeft - 80;
+  }, [path]);
   return (
-    <header className="sticky top-0 z-40 border-b border-border bg-background/90 backdrop-blur">
-      <div className="mx-auto flex h-14 max-w-6xl items-center gap-6 px-4">
-        <Link to="/" className="flex items-center gap-2 font-display text-lg font-semibold text-primary">
+    <header className="sticky -top-14 z-40 border-b border-border bg-background/90 backdrop-blur min-[720px]:top-0">
+      <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 px-4 min-[720px]:h-14 min-[720px]:flex-nowrap">
+        <Link to="/" className="flex h-14 items-center gap-2 font-display text-lg font-semibold text-primary">
           <span aria-hidden className="grid h-7 w-7 place-items-center rounded-sm bg-primary font-mono text-xs text-primary-foreground">TA</span>
           TenderAtlas
         </Link>
-        <nav aria-label="Main" className="ml-auto flex gap-1 overflow-x-auto text-sm">
+        <nav ref={nav} aria-label="Main" className="-mx-4 flex w-[calc(100%+2rem)] gap-1 overflow-x-auto px-1.5 text-sm [scrollbar-width:none] min-[720px]:mx-0 min-[720px]:ml-auto min-[720px]:w-auto min-[720px]:px-0">
           {NAV.map((n) => (
             <Link key={n.to} to={n.to} className="rounded-sm px-2.5 py-1.5 text-muted-foreground hover:bg-secondary hover:text-foreground" activeProps={{ className: "rounded-sm px-2.5 py-1.5 bg-secondary text-foreground" }}>
               {n.label}
