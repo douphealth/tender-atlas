@@ -5,10 +5,13 @@ on:
   schedule:
     - cron: "17 */6 * * *"
   workflow_dispatch:
+# Two runs at once could send the same alert twice.
+concurrency:
+  group: ingest
 jobs:
   ingest:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - name: Trigger incremental ingestion
         env:
@@ -25,3 +28,29 @@ jobs:
             if [ "$try" -lt 3 ]; then sleep 40; fi
           done
           exit 1
+      - name: Send the daily alert emails
+        # Also after a failed ingestion: the emails ask TED and KIMDIS themselves.
+        if: ${{ !cancelled() }}
+        env:
+          CRON_SECRET: ${{ secrets.TENDER_ATLAS_CRON_SECRET }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then exit 0; fi
+          # A few alerts per call, until the site says that none are left. It decides itself whether emails are due:
+          # once a day, from 06:00 UTC on. Asking again after an error is safe, the site knows where it stopped.
+          fails=0
+          for part in $(seq 1 100); do
+            code=$(curl -sS -o alerts.json -w "%{http_code}" -X POST "https://tenderatlas.shop/api/public/ingest?only=alerts" -H "Authorization: Bearer $CRON_SECRET" --max-time 100) || true
+            echo "Part $part: HTTP $code"; cat alerts.json 2>/dev/null || true; echo
+            if [ "$code" = "200" ]; then
+              fails=0
+              if ! grep -q '"more":true' alerts.json; then break; fi
+            else
+              fails=$((fails + 1))
+              if [ "$fails" -ge 3 ]; then exit 1; fi
+              sleep 20
+            fi
+          done
+          # The last answer counts the whole day. An alert that failed, or that the day's limit held back, shows as a failed run.
+          if [ "$code" != "200" ]; then exit 1; fi
+          if grep -q '"failed":[1-9]' alerts.json; then echo "Some alerts failed today."; exit 1; fi
+          if grep -q '"held":true' alerts.json; then echo "The day's limit was reached; tomorrow goes on from there."; exit 1; fi
