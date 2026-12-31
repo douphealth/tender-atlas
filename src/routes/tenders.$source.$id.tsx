@@ -5,6 +5,7 @@ import { SOURCES, countryByIso3, cpvDivisionFor } from "@/lib/procurement/catalo
 import { isIndexable, makeIcs, unknowns } from "@/lib/procurement/sources";
 import { StatusPill } from "@/components/atlas/TenderList";
 import { fmtDate, fmtMoney } from "@/components/atlas/format";
+import { plainCode } from "@/lib/procurement/codes";
 import { pageHead } from "@/lib/seo";
 import { abs } from "@/lib/site";
 import { useWorkspace } from "@/lib/workspace";
@@ -84,23 +85,23 @@ function TenderPage() {
       <p className="mt-2 text-lg text-muted-foreground">{n.buyer ? <Link to="/buyers/$slug" params={{ slug: buyerSlug(n.buyer) }} className="hover:text-accent hover:underline">{n.buyer}</Link> : "Contracting authority not disclosed"}</p>
 
       <div className="mt-6 flex flex-wrap gap-2">
-        {n.url && <a href={n.url} target="_blank" rel="noopener noreferrer" className="rounded-sm bg-accent px-4 py-2 text-sm font-semibold text-accent-foreground">Open official notice ↗</a>}
-        <button disabled={!ws.ready} onClick={() => ws.toggle(n)} className="rounded-sm border border-border px-4 py-2 text-sm hover:bg-secondary">{ws.isSaved(n.id) ? "Saved ✓" : "Save to workspace"}</button>
-        {n.deadlineAt && <button onClick={ics} className="rounded-sm border border-border px-4 py-2 text-sm hover:bg-secondary">Add deadline to calendar</button>}
+        {n.url && <a href={n.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-sm bg-accent px-4 text-sm font-semibold text-accent-foreground">Open official notice ↗</a>}
+        <button disabled={!ws.ready} onClick={() => ws.toggle(n)} className="inline-flex min-h-11 items-center rounded-sm border border-border px-4 text-sm hover:bg-secondary">{ws.isSaved(n.id) ? "Saved ✓" : "Save to workspace"}</button>
+        {n.deadlineAt && <button onClick={ics} className="inline-flex min-h-11 items-center rounded-sm border border-border px-4 text-sm hover:bg-secondary">Add deadline to calendar</button>}
       </div>
 
       <div className="mt-10 grid gap-10 lg:grid-cols-[1fr_20rem]">
         <div>
           <h2 className="text-xl font-semibold">Notice record</h2>
           <dl className="mt-3 rounded-md border border-border bg-card px-4">
-            <Row k="Buyer" v={n.buyer ?? "—"} />
-            <Row k="Country" v={country?.name ?? n.countryName ?? n.country ?? "—"} />
+            <Row k="Buyer" v={n.buyer ?? "Not disclosed"} />
+            <Row k="Country" v={country?.name ?? n.countryName ?? n.country ?? "Not disclosed"} />
             <Row k="Published" v={fmtDate(n.publishedAt)} />
             <Row k="Deadline" v={n.deadlineAt ? <>{fmtDate(n.deadlineAt)} <span className="text-muted-foreground">({n.deadlineKind === "request" ? "requests to participate" : "tenders"}{n.deadlineTimezone ? `, ${n.deadlineTimezone}` : ""}{n.deadlineBasis ? `; ${n.deadlineBasis}` : ""})</span></> : "Not disclosed"} />
             <Row k="Estimated value" v={n.value != null ? <>{fmtMoney(n.value, n.currency)}{n.valueEur != null && n.currency !== "EUR" && <span className="block text-xs text-muted-foreground">Approximately {fmtMoney(n.valueEur, "EUR")} using the ECB reference rate; indicative only.</span>}</> : "Not disclosed"} />
-            <Row k="Procedure" v={n.procedure ?? "—"} />
-            <Row k="Notice type" v={n.noticeType ?? "—"} />
-            <Row k="CPV" v={n.cpv.length ? <span className="flex flex-wrap gap-1.5">{n.cpv.map((c) => <Link key={c} to="/cpv/$code" params={{ code: `${c.slice(0, 2)}000000` }} className="rounded-sm bg-secondary px-1.5 font-mono text-xs hover:text-accent" title={cpvDivisionFor(c)?.name}>{c}</Link>)}</span> : "—"} />
+            <Row k="Procedure" v={plainCode(n.source, "procedure", n.procedure) ?? "Not disclosed"} />
+            <Row k="Notice type" v={plainCode(n.source, "noticeType", n.noticeType) ?? "Not disclosed"} />
+            <Row k="CPV" v={n.cpv.length ? <span className="flex flex-wrap gap-1.5">{n.cpv.map((c) => <Link key={c} to="/cpv/$code" params={{ code: `${c.slice(0, 2)}000000` }} className="rounded-sm bg-secondary px-1.5 font-mono text-xs hover:text-accent" title={cpvDivisionFor(c)?.name}>{c}</Link>)}</span> : "Not disclosed"} />
           </dl>
           {n.description && (<><h2 className="mt-8 text-xl font-semibold">Description (from the publisher)</h2><p className="mt-3 whitespace-pre-line leading-relaxed">{n.description}</p></>)}
           {n.documents.length > 0 && (<><h2 className="mt-8 text-xl font-semibold">Document manifest</h2><p className="mt-1 text-xs text-muted-foreground">Publisher-disclosed links. Files are not mirrored; access requirements and integrity remain controlled by the publisher.</p><ul className="mt-3 space-y-2 text-sm">{n.documents.map((d) => <li key={d.url} className="rounded-sm border border-border p-3"><a href={d.url} target="_blank" rel="noopener noreferrer" className="text-accent underline">{d.label} ↗</a></li>)}</ul></>)}

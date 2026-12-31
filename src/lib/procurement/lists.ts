@@ -112,15 +112,20 @@ export function listDocs(window: ArchiveWindow): [string, string][] {
 }
 
 /** For the two totals on the home page: notices per publication day, and those with a near deadline per publication day and deadline. */
-interface Counts { seen: string; from: string; until: string; days: [string, number][]; due: [string, string, number][] }
+interface Counts { seen: string; from: string; until: string; days: [string, number][]; due: [string, string, number][]; sources?: SourceCoverage }
+/** What the archive holds of each publisher: notices of the last 30 days, and the day of the newest one. */
+export type SourceCoverage = Partial<Record<SourceKey, { count: number; newest: string }>>;
 function countsDoc(window: ArchiveWindow, now = Date.now()): Counts {
   const today = new Date(now).toISOString().slice(0, 10), until = new Date(now + DUE_DAYS * 86400000).toISOString().slice(0, 10);
-  const days = new Map<string, number>(), due = new Map<string, number>();
-  for (const { published_at: day, deadline_at: deadline } of window.rows) {
+  const days = new Map<string, number>(), due = new Map<string, number>(), sources: SourceCoverage = {};
+  for (const { source, published_at: day, deadline_at: deadline } of window.rows) {
     days.set(day, (days.get(day) ?? 0) + 1);
+    const own = (sources[source] ??= { count: 0, newest: "" });
+    own.count++;
+    if (day > own.newest && day <= today) own.newest = day;
     if (deadline && deadline >= today && deadline <= until) due.set(`${day} ${deadline}`, (due.get(`${day} ${deadline}`) ?? 0) + 1);
   }
-  return { seen: window.seen!, from: window.from, until, days: [...days], due: [...due].map(([key, n]) => { const [day, deadline] = key.split(" ") as [string, string]; return [day, deadline, n]; }) };
+  return { seen: window.seen!, from: window.from, until, days: [...days], due: [...due].map(([key, n]) => { const [day, deadline] = key.split(" ") as [string, string]; return [day, deadline, n]; }), sources };
 }
 
 /** Stores the lists of this window, the ranked buyers and the counts for the two totals, all or nothing. Throws when the database fails. */
@@ -194,6 +199,8 @@ export interface ArchiveTotals {
   week: number;
   /** What /tenders?deadline=7d finds: a deadline within 7 days, published in the last 30. */
   due: number;
+  /** Per publisher; missing until the first ingest after this was added. */
+  sources?: SourceCoverage;
 }
 /** The two totals of the home page from the last ingest, or null when there is no current copy. Never throws. */
 export async function storedTotals(db: D1Database, rebuild: () => Promise<unknown>, now = Date.now()): Promise<ArchiveTotals | null> {
@@ -209,6 +216,7 @@ export async function storedTotals(db: D1Database, rebuild: () => Promise<unknow
     return {
       week: copy.days.reduce((sum, [published, n]) => (published >= day(-7) ? sum + n : sum), 0),
       due: copy.due.reduce((sum, [published, deadline, n]) => (published >= day(-LIST_DAYS) && deadline >= day(0) && deadline <= day(7) ? sum + n : sum), 0),
+      ...(copy.sources ? { sources: copy.sources } : {}),
     };
   } catch (error) {
     console.error("Stored totals unavailable", error);

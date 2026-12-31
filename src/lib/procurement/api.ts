@@ -4,7 +4,7 @@ import { cached, FALLBACK_TTL, sharedCached, STORED_TTL } from "./cache";
 import { fetchNotice, parseSearch, type SearchResult } from "./sources";
 import type { SourceKey } from "./catalog";
 import type { ArchiveTotals } from "./lists";
-import { archiveTotals, relatedStored, resolveNotice, searchWithStore, type AtlasEnv } from "./store";
+import { archiveTotals, relatedStored, resolveNotice, searchPublishers, searchWithStore, type AtlasEnv } from "./store";
 
 const env = (): AtlasEnv => ({
   SAM_GOV_API_KEY: process.env["SAM_GOV_API_KEY"],
@@ -12,10 +12,11 @@ const env = (): AtlasEnv => ({
 });
 
 export const searchTenders = createServerFn({ method: "GET" })
-  .inputValidator((input: Record<string, unknown> & { only?: SourceKey[] }) => input)
+  .inputValidator((input: Record<string, unknown> & { only?: SourceKey[]; live?: boolean | undefined }) => input)
   .handler(async ({ data }): Promise<SearchResult> => {
     const p = parseSearch(data);
     const only = Array.isArray(data.only) ? data.only : undefined;
+    if (data.live === true) return sharedCached(`live:${JSON.stringify(p)}`, FALLBACK_TTL, () => searchPublishers(p, env()));
     // Stored results are reused until well into the next ingest window; a live fallback only for minutes.
     return sharedCached(`s:${JSON.stringify(p)}:${only?.join(",") ?? ""}`, (r: SearchResult) => (r.storage === "database" ? STORED_TTL : FALLBACK_TTL), () => searchWithStore(p, env(), only));
   });
@@ -23,6 +24,9 @@ export const searchTenders = createServerFn({ method: "GET" })
 /** The two totals of the home page; null when the archive cannot be asked, and then the page must not show a total. */
 export const getTotals = createServerFn({ method: "GET" })
   .handler(async (): Promise<ArchiveTotals | null> => sharedCached("totals", (t: ArchiveTotals | null) => (t ? STORED_TTL : FALLBACK_TTL), () => archiveTotals(env().DB)));
+
+/** Whether the owner's SAM.gov key is set. Until then the pages say that US notices are missing. */
+export const samConnected = createServerFn({ method: "GET" }).handler(async (): Promise<boolean> => Boolean(env().SAM_GOV_API_KEY));
 
 export const getTender = createServerFn({ method: "GET" })
   .inputValidator((input: { source: string; id: string }) => ({ source: String(input.source), id: String(input.id).slice(0, 160) }))

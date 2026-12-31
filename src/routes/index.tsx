@@ -1,10 +1,11 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowRight, ArrowUpRight, BellRing, FileCheck2, Link2, Radio, ShieldCheck } from "lucide-react";
-import { getTotals, searchTenders } from "@/lib/procurement/api";
+import { getTotals, samConnected, searchTenders } from "@/lib/procurement/api";
 import { COUNTRIES, CPV_DIVISIONS, SOURCES, SOURCE_KEYS, countryByIso3 } from "@/lib/procurement/catalog";
 import { TenderList, SourceHealth } from "@/components/atlas/TenderList";
 import { SearchForm } from "@/components/atlas/SearchForm";
-import { daysLeft } from "@/components/atlas/format";
+import { daysLeft, fmtDate } from "@/components/atlas/format";
+import { DAILY_ALERTS_ON } from "@/lib/daily-alerts";
 import { pageHead } from "@/lib/seo";
 import { abs } from "@/lib/site";
 
@@ -12,11 +13,11 @@ export const Route = createFileRoute("/")({
   loader: async () => {
     const newest = await searchTenders({ data: { days: 7, only: ["ted", "fr", "wb"] } });
     // After the search, not beside it: when the stored lists are missing, the search makes them for both.
-    return { ...newest, totals: await getTotals().catch(() => null) };
+    return { ...newest, totals: await getTotals().catch(() => null), sam: await samConnected().catch(() => false) };
   },
-  head: () => pageHead({
+  head: ({ loaderData }) => pageHead({
     title: "TenderAtlas — Live public tenders from official procurement sources",
-    description: "Find open public tenders across Europe, the UK, France, Greece, the US and World Bank projects. Every notice links to its official publisher.",
+    description: `Find open public tenders across Europe, the UK, France, Greece${loaderData?.sam ? ", the US" : ""} and World Bank projects. Every notice links to its official publisher.`,
     path: "/",
     jsonLd: { "@context": "https://schema.org", "@type": "WebSite", name: "TenderAtlas", url: abs("/"), potentialAction: { "@type": "SearchAction", target: abs("/tenders?q={q}"), "query-input": "required name=q" } },
   }),
@@ -58,6 +59,7 @@ function Home() {
   }
   const health = Object.values(data.health);
   const responding = health.filter((h) => h?.status === "ok").length;
+  const connected = SOURCE_KEYS.filter((k) => k !== "sam" || data.sam);
   const retrieved = new Date(data.fetchedAt).toISOString().slice(11, 16);
 
   // The page loads the newest notices only. A total comes from the whole archive; without it the page says what it counted.
@@ -86,7 +88,7 @@ function Home() {
               Every public tender, traced back to the <em className="text-accent">official notice</em>.
             </h1>
             <p className="mt-5 max-w-xl text-lg leading-relaxed text-muted-foreground">
-              TenderAtlas queries {SOURCE_KEYS.length} government and multilateral publishers live. No scraped copies, no invented eligibility — just the record and a link to the original.
+              TenderAtlas reads {connected.length} government and multilateral publishers at the source. No scraped copies, no invented eligibility — just the record and a link to the original.
             </p>
             <div className="mt-8 max-w-2xl rounded-lg border border-border bg-card/90 p-2 shadow-[0_18px_40px_-28px_var(--ink-deep)] backdrop-blur">
               <SearchForm compact />
@@ -161,7 +163,7 @@ function Home() {
             )}
 
             <div className="relative mt-5 flex items-center justify-between gap-3 border-t border-primary-foreground/10 pt-4 text-[12px]">
-              <span className="text-primary-foreground/60">{responding} of {health.length} sources responding</span>
+              <span className="text-primary-foreground/60">{data.storage === "database" ? `${connected.length} of ${SOURCE_KEYS.length} publishers connected` : `${responding} of ${health.length} sources responding`}</span>
               <Link to="/methodology" className="inline-flex items-center gap-1 font-medium text-primary-foreground hover:text-accent">
                 How we read them <ArrowRight className="h-3.5 w-3.5" aria-hidden />
               </Link>
@@ -210,7 +212,7 @@ function Home() {
               <p className="eyebrow">Common Procurement Vocabulary</p>
               <h2 className="mt-1 text-3xl font-semibold">Popular categories</h2>
             </div>
-            <Link to="/cpv" className="text-sm font-medium text-accent hover:underline">All CPV divisions →</Link>
+            <Link to="/cpv" className="text-sm font-medium text-[oklch(0.5_0.16_40)] hover:underline">All CPV divisions →</Link>
           </div>
           <ul className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {POPULAR_CPV.map((code) => {
@@ -269,24 +271,25 @@ function Home() {
           <dl className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {SOURCE_KEYS.map((k) => {
               const h = data.health[k];
+              const own = totals?.sources?.[k];
               return (
                 <div key={k} className="rounded-lg border border-border bg-background p-5">
                   <dt className="flex items-center justify-between gap-2">
                     <span className="font-mono text-xs text-accent">{SOURCES[k].label}</span>
-                    {h?.status === "ok" && (
+                    {!connected.includes(k) ? <span className="font-mono text-[11px] text-muted-foreground">not connected yet</span> : (own || h?.status === "ok") && (
                       <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-success">
                         <span className="h-1.5 w-1.5 rounded-full bg-success" aria-hidden />
-                        responding{h.latencyMs ? ` · ${h.latencyMs}ms` : ""}
+                        {own ? `${own.count.toLocaleString("en-GB")} in 30 days` : data.storage === "database" ? "in the archive" : "responding"}
                       </span>
                     )}
                   </dt>
                   <dd className="mt-2 text-sm font-medium leading-snug">{SOURCES[k].name}</dd>
-                  <dd className="mt-1 text-xs text-muted-foreground">{SOURCES[k].region}</dd>
+                  <dd className="mt-1 text-xs text-muted-foreground">{SOURCES[k].region}{own ? ` · newest notice ${fmtDate(own.newest)}` : ""}</dd>
                 </div>
               );
             })}
           </dl>
-          <p className="mt-4 text-sm text-muted-foreground">Coverage is live and bounded, not a complete archive. <Link to="/methodology" className="underline">Read the methodology</Link>.</p>
+          <p className="mt-4 text-sm text-muted-foreground">TenderAtlas keeps the newest notices of each publisher, not all of them. <Link to="/methodology" className="underline">Read the methodology</Link>.</p>
         </div>
       </section>
 
@@ -303,8 +306,8 @@ function Home() {
           </Link>
           <Link to="/alerts" className="lift group rounded-xl border border-border bg-card p-7">
             <BellRing className="h-6 w-6 text-accent" aria-hidden />
-            <h2 className="mt-4 text-2xl font-semibold">Never miss a matching notice</h2>
-            <p className="mt-2 max-w-md text-sm text-muted-foreground">Create a confirmed daily email digest, or subscribe to any live tender search by RSS.</p>
+            <h2 className="mt-4 text-2xl font-semibold">New matches by email or RSS</h2>
+            <p className="mt-2 max-w-md text-sm text-muted-foreground">{DAILY_ALERTS_ON ? "Create a confirmed daily email digest, or subscribe to any live tender search by RSS." : "Subscribe to any live tender search by RSS. You can also confirm an email alert now; the daily emails have not started yet."}</p>
             <p className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-accent">
               Set up alerts <ArrowRight className="h-4 w-4 transition group-hover:translate-x-1" aria-hidden />
             </p>

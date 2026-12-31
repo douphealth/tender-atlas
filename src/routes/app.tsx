@@ -1,5 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { fmtDate, daysLeft } from "@/components/atlas/format";
+import { DAILY_ALERTS_ON } from "@/lib/daily-alerts";
 import { pageHead } from "@/lib/seo";
 import { useWorkspace } from "@/lib/workspace";
 
@@ -52,7 +53,7 @@ function Workspace() {
       </section>
       <section className="mt-12">
         <h2 className="text-xl font-semibold">Saved searches</h2>
-        <p className="text-sm text-muted-foreground">Re-run to see what's new, or <Link to="/alerts" className="text-accent underline">create a verified email alert</Link>. Every search also has an RSS feed.</p>
+        <p className="text-sm text-muted-foreground">Re-run to see what's new, or <Link to="/alerts" className="text-accent underline">create a verified email alert</Link>{DAILY_ALERTS_ON ? "" : " (daily emails have not started yet)"}. Every search also has an RSS feed.</p>
         {ws.searches.length === 0 ? <p className="mt-3 text-sm text-muted-foreground">None yet — use “Save this search” on the tenders page.</p> : (
           <ul className="mt-3 space-y-2">{ws.searches.map((s) => (
             <li key={s.id} className="flex items-center justify-between rounded-md border border-border bg-card p-3 text-sm">

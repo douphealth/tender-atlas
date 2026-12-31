@@ -4,8 +4,10 @@ import { COUNTRIES, SOURCES, SOURCE_KEYS } from "@/lib/procurement/catalog";
 
 export type TenderSearch = {
   q?: string | undefined; source?: string | undefined; country?: string | undefined; days?: number | undefined;
-  cpv?: string | undefined; page?: number | undefined; deadline?: "any" | "48h" | "7d" | undefined;
+  cpv?: string | undefined; page?: number | undefined; deadline?: "any" | "open" | "48h" | "7d" | undefined;
   minValueEur?: number | undefined; maxValueEur?: number | undefined;
+  /** Ask the publishers themselves instead of the archive. */
+  live?: boolean | undefined;
 };
 
 export function SearchForm({ initial = {}, compact }: { initial?: TenderSearch; compact?: boolean }) {
@@ -56,11 +58,11 @@ export function SearchForm({ initial = {}, compact }: { initial?: TenderSearch; 
             <select name="days" aria-label="Published within" value={String(f.days)} onChange={set("days")} className={field}>
               {[7, 14, 30, 60, 90].map((d) => <option key={d} value={d}>Last {d} days</option>)}
             </select>
-            <input name="cpv" aria-label="CPV code" placeholder="CPV e.g. 72000000" value={f.cpv ?? ""} onChange={set("cpv")} inputMode="numeric" className={field} />
+            <input name="cpv" aria-label="CPV code, 2 to 8 digits" placeholder="CPV e.g. 72 or 72000000" value={f.cpv ?? ""} onChange={set("cpv")} inputMode="numeric" className={field} />
           </div>
           <div className="grid gap-2 rounded-md border border-border bg-secondary/50 p-3 sm:grid-cols-[1.4fr_1fr_1fr]">
             <select name="deadline" aria-label="Deadline" value={f.deadline ?? "any"} onChange={set("deadline")} className={field}>
-              <option value="any">Any deadline</option><option value="48h">Closing within 48 hours</option><option value="7d">Closing within 7 days</option>
+              <option value="any">Any deadline</option><option value="open">Still open for bids</option><option value="48h">Closing within 48 hours</option><option value="7d">Closing within 7 days</option>
             </select>
             <input name="minValueEur" aria-label="Minimum value in EUR" type="number" min="0" step="1000" placeholder="Min value (EUR)" value={f.minValueEur ?? ""} onChange={set("minValueEur")} className={field} />
             <input name="maxValueEur" aria-label="Maximum value in EUR" type="number" min="0" step="1000" placeholder="Max value (EUR)" value={f.maxValueEur ?? ""} onChange={set("maxValueEur")} className={field} />

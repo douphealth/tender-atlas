@@ -80,5 +80,22 @@ export const CPV_DIVISIONS: { code: string; name: string }[] = ([
   ["92000000", "Recreational, cultural and sporting services"],
   ["98000000", "Other community, social and personal services"],
 ] as [string, string][]).map(([code, name]) => ({ code, name }));
+/** Short names for page titles, where the official division name does not fit a search result. Pages show the official name. */
+const CPV_SHORT: Record<string, string> = {
+  "03": "Farming, fishing and forestry", "09": "Fuel and energy", "14": "Mining and basic metals", "15": "Food and beverages", "16": "Agricultural machinery",
+  "18": "Clothing and footwear", "19": "Textiles, plastic and rubber", "22": "Printed matter", "24": "Chemical products", "30": "Office and computing equipment",
+  "31": "Electrical equipment and lighting", "32": "Radio, TV and telecom equipment", "33": "Medical equipment and pharmaceuticals", "34": "Transport equipment",
+  "35": "Security and defence equipment", "37": "Sport, toys and instruments", "38": "Laboratory and optical equipment", "39": "Furniture and cleaning products",
+  "41": "Water", "42": "Industrial machinery", "43": "Mining and construction machinery", "44": "Construction materials", "45": "Construction work",
+  "48": "Software and information systems", "50": "Repair and maintenance", "51": "Installation services", "55": "Hotel, restaurant and retail",
+  "60": "Transport services", "63": "Travel and transport support", "64": "Postal and telecom services", "65": "Public utilities",
+  "66": "Financial and insurance services", "70": "Real estate services", "71": "Architecture and engineering", "72": "IT services", "73": "Research and development",
+  "75": "Public administration and defence", "76": "Oil and gas services", "77": "Farming and gardening services", "79": "Business services",
+  "80": "Education and training", "85": "Health and social work", "90": "Waste, cleaning and environment", "92": "Culture, sport and recreation",
+  "98": "Other community services",
+};
+export const cpvShortName = (code: string) => CPV_SHORT[code.slice(0, 2)] ?? cpvDivision(code)?.name ?? code;
+/** A division name inside a sentence: "IT services" keeps its capitals, "Construction work" does not. */
+export const inSentence = (name: string) => (/^[A-Z][a-z]/.test(name) ? name[0]!.toLowerCase() + name.slice(1) : name);
 export const cpvDivision = (code: string) => CPV_DIVISIONS.find((d) => d.code === code);
 export const cpvDivisionFor = (code: string) => CPV_DIVISIONS.find((d) => d.code.slice(0, 2) === String(code).slice(0, 2));

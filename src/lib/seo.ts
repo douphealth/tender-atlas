@@ -1,6 +1,7 @@
 import { abs } from "./site";
 export function pageHead(o: { title: string; description: string; path: string; noindex?: boolean; jsonLd?: unknown; image?: string }) {
-  const title = o.title.includes("TenderAtlas") ? o.title : `${o.title} | TenderAtlas`;
+  // Search results cut a title at about 65 signs. The site name is shown beside it anyway, so a long title goes without.
+  const title = o.title.includes("TenderAtlas") || o.title.length > 51 ? o.title : `${o.title} | TenderAtlas`;
   return {
     meta: [
       { title },
@@ -14,6 +15,6 @@ export function pageHead(o: { title: string; description: string; path: string; 
       ...(o.noindex ? [{ name: "robots", content: "noindex,follow" }] : []),
     ],
     links: [{ rel: "canonical", href: abs(o.path) }],
-    scripts: o.jsonLd ? [{ type: "application/ld+json", children: JSON.stringify(o.jsonLd) }] : [],
+    scripts: o.jsonLd ? [{ type: "application/ld+json", children: JSON.stringify(o.jsonLd).replace(/</g, "\\u003c") }] : [],
   };
 }

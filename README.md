@@ -39,7 +39,7 @@ No Lovable service, account, database or AI gateway is used.
 4. Set `VITE_SITE_URL` to the public HTTPS origin and deploy the TanStack Start Cloudflare build using the owner's normal Worker deployment.
 5. Trigger `POST /api/public/ingest` with `Authorization: Bearer $CRON_SECRET` once, or wait for the scheduled ingestion. Stored search activates automatically when fresh records exist; until then the live adapters remain available.
 
-The two cron expressions in the example run ingestion every six hours and confirmed alert digests daily.
+The two cron expressions in the example run ingestion every six hours and confirmed alert digests daily. Cloudflare Pages has no cron triggers, so there the scheduled GitHub workflow calls the ingest endpoint every six hours, and the first ingest after 06:00 UTC also sends the alert digests of the day (`sendDailyAlerts` in `src/lib/scheduled.ts`). The endpoint's answer shows them under `alerts`. All of this is off, and the pages say so, until `DAILY_ALERTS_ON` in `src/lib/daily-alerts.ts` is `true`.
 
 Each ingest also rebuilds the stored sitemap (`site_cache`, migration `0004_site_cache.sql`), so `/sitemap.xml` reads a few rows instead of scanning every notice. Its `X-Sitemap-Source` header says where the copy came from: `stored`, `rebuilt`, `stale` or `last-good` (the last two mean the database did not answer). If no trustworthy copy exists it answers 503 with `Retry-After`.
 

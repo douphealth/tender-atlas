@@ -3,6 +3,8 @@ import { cfBinding } from "@/lib/cf-env";
 import { z } from "zod";
 import type { AtlasEnv } from "@/lib/procurement/store";
 import { alertQuerySchema, emailSchema, escapeHtml, emailLayout, sendEmail, tokenHash, verifyTurnstile } from "@/lib/notifications";
+import { ALERTS_NOT_YET, DAILY_ALERTS_ON } from "@/lib/daily-alerts";
+import { describeSearch } from "@/lib/procurement/describe";
 import { abs } from "@/lib/site";
 
 const input = z.object({ email: emailSchema, query: alertQuerySchema, turnstileToken: z.string().max(2048), website: z.string().max(0).optional().or(z.literal("")) }).strict();
@@ -28,8 +30,8 @@ export const Route = createFileRoute("/api/public/alerts")({
       .bind(id, data.email.toLowerCase(), query, await tokenHash(verifyToken), await tokenHash(unsubscribeToken), unsubscribeToken, new Date().toISOString()).run();
     const verifyUrl = abs(`/alerts/verify?token=${encodeURIComponent(verifyToken)}`);
     const sent = await sendEmail(environment, { to: data.email, subject: "Confirm your TenderAtlas alert",
-      html: emailLayout("Confirm your tender alert", `<p>Confirm this daily search alert:</p><pre style="white-space:pre-wrap;background:#f5f3ed;padding:12px">${escapeHtml(query)}</pre><p><a href="${verifyUrl}" style="color:#a54124">Verify and activate alerts</a></p>`),
-      text: `Confirm your TenderAtlas alert: ${verifyUrl}` });
+      html: emailLayout("Confirm your tender alert", `<p>${DAILY_ALERTS_ON ? "Confirm this daily search alert:" : `${ALERTS_NOT_YET} Confirm this alert:`}</p><p style="font-size:17px"><strong>${escapeHtml(describeSearch(data.query))}</strong></p><p><a href="${verifyUrl}" style="color:#a54124">${DAILY_ALERTS_ON ? "Verify and activate alerts" : "Confirm this alert"}</a></p>`),
+      text: `Confirm your TenderAtlas alert (${describeSearch(data.query)}): ${verifyUrl}${DAILY_ALERTS_ON ? "" : `\n\n${ALERTS_NOT_YET}`}` });
     if (!sent) return Response.json({ error: "The confirmation email could not be sent. Please try again." }, { status: 502 });
     return Response.json({ ok: true }, { status: 201, headers: { "Cache-Control": "no-store" } });
   } } },
