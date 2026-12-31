@@ -78,7 +78,7 @@ export function SourceHealth({ result }: { result: SearchResult }) {
   return (
     <details className="min-w-0 flex-1 rounded-md border border-border bg-card p-3 text-sm">
       <summary className="cursor-pointer text-muted-foreground">
-        {result.items.length} notices · {result.storage === "database" ? "how many per publisher" : "which publishers answered"}
+        {result.items.length} shown · {result.storage === "database" ? "how many per publisher" : "which publishers answered"}
       </summary>
       <ul className="mt-3 grid gap-1.5 font-mono text-xs sm:grid-cols-2">
         {entries.map(([k, h]) => (
