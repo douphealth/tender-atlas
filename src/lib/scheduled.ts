@@ -2,6 +2,7 @@ import { cfBinding } from "@/lib/cf-env";
 import { DAILY_ALERTS_ON } from "@/lib/daily-alerts";
 // Separate entry for Cloudflare scheduled events; no browser module imports this file.
 import type { AtlasEnv } from "./procurement/store";
+import type { AlertProgress, AlertReport } from "./notifications";
 
 export async function ingestIncremental(env: AtlasEnv) {
   const { ingestIncremental: ingest } = await import("./procurement/store");
@@ -28,30 +29,40 @@ export async function refreshStored(env: AtlasEnv): Promise<{ sitemap: { urls: n
   };
 }
 
-const ALERTS_KEY = "alerts:last-day";
+const DONE_KEY = "alerts:last-day";
+const PROGRESS_KEY = "alerts:progress";
+type SendPart = (env: AtlasEnv, progress: AlertProgress, note: (progress: AlertProgress) => Promise<void>) => Promise<AlertReport>;
 /**
- * The daily alert emails, sent with the first ingest at or after 06:00 UTC. Cloudflare Pages has no cron triggers, so
- * `scheduled` in src/server.ts never runs there and confirmed alerts were never sent. Null when nothing is due, and
- * always while DAILY_ALERTS_ON is false.
- * The day is noted only after the emails went out: a run that breaks off is made up by the next one, and
- * `alert_deliveries` keeps a notice from being sent twice.
+ * The next part of the day's alert emails, from 06:00 UTC on. The GitHub workflow asks again while the report says
+ * `more` (Cloudflare Pages has no cron triggers, and one request may do too little for all alerts). Null when nothing
+ * is due, and always while DAILY_ALERTS_ON is false. The day is noted when its last alert was handled: a day that breaks
+ * off goes on with the next run, from where it stopped. A day begins with the first alert, except after a day that ended
+ * at the limit of emails: it then goes on after the last alert handled, so that the newest alerts have their turn too.
  */
-export async function sendDailyAlerts(env: AtlasEnv, now = new Date(), send: (env: AtlasEnv) => Promise<{ sent: number; subscriptions: number } | null> = sendDueAlerts) {
+export async function sendDailyAlerts(env: AtlasEnv, now = new Date(), send: SendPart = sendPart): Promise<AlertReport | null> {
   if (!DAILY_ALERTS_ON) return null;
   const db = env.DB ?? (cfBinding("DB") as unknown as AtlasEnv["DB"]);
   if (!db || now.getUTCHours() < 6) return null;
-  const today = now.toISOString().slice(0, 10);
-  const last = await db.prepare("SELECT value FROM site_cache WHERE key = ?").bind(ALERTS_KEY).first<{ value: string }>();
-  if (last?.value === today) return null;
-  const report = await send(env);
-  await db.prepare("INSERT INTO site_cache (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
-    .bind(ALERTS_KEY, today, now.toISOString()).run();
+  const day = now.toISOString().slice(0, 10);
+  const save = async (key: string, value: string) => {
+    await db.prepare("INSERT INTO site_cache (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
+      .bind(key, value, now.toISOString()).run();
+  };
+  const kept = (await db.prepare("SELECT key, value FROM site_cache WHERE key IN (?, ?)").bind(DONE_KEY, PROGRESS_KEY).all<{ key: string; value: string }>()).results;
+  const value = (key: string) => kept.find((row) => row.key === key)?.value;
+  const done = value(DONE_KEY);
+  if (done === day) return null;
+  const last = JSON.parse(value(PROGRESS_KEY) ?? "null") as AlertProgress | null;
+  // Only when the held day is the last finished one: a later day without a single alert leaves no progress of its own.
+  const from = last?.held && last.day === done ? last : { created: "", id: "" };
+  const start = last?.day === day ? last : { day, created: from.created, id: from.id, sent: 0, failed: 0 };
+  const report = await send(env, start, (progress) => save(PROGRESS_KEY, JSON.stringify(progress)));
+  if (!report.more) await save(DONE_KEY, day);
   return report;
 }
 
-export async function sendDueAlerts(env: AtlasEnv) {
-  if (!DAILY_ALERTS_ON) return null;
-  const { sendDueAlerts: send } = await import("./notifications");
+const sendPart: SendPart = async (env, progress, note) => {
+  const { sendAlertPart: send } = await import("./notifications");
   const environment: AtlasEnv = { ...env, DB: env.DB ?? (cfBinding("DB") as unknown as AtlasEnv["DB"]), RESEND_API_KEY: env.RESEND_API_KEY ?? process.env["RESEND_API_KEY"], NOTIFICATION_FROM_EMAIL: env.NOTIFICATION_FROM_EMAIL ?? process.env["NOTIFICATION_FROM_EMAIL"] };
-  return send(environment);
-}
+  return send(environment, progress, note);
+};
