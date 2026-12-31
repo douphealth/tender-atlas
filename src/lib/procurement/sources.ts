@@ -44,7 +44,7 @@ export interface SearchParams {
   days: number;
   page: number;
   cpv: string; // ########-# or ""
-  deadline: "any" | "48h" | "7d";
+  deadline: "any" | "open" | "48h" | "7d";
   minValueEur?: number | undefined;
   maxValueEur?: number | undefined;
 }
@@ -88,6 +88,11 @@ export function formatCpv(raw: string): string | null {
   const expected = computeCpvCheckDigit(m[1]!);
   if (m[2] !== undefined && m[2] !== expected) return null;
   return `${m[1]}-${expected}`;
+}
+/** A CPV code as people type it: the full code with or without its check digit, or only its first digits ("72", "4521"). */
+export function readCpv(raw: string): string | null {
+  const s = String(raw || "").trim();
+  return formatCpv(/^\d{2,7}$/.test(s) ? s.padEnd(8, "0") : s);
 }
 export function cpvPrefix(cpv: string): string {
   const s = String(cpv || "").replace(/\D/g, "").slice(0, 8);
@@ -198,7 +203,14 @@ export function normalize(x: any): Notice {
   };
 }
 
+/** One request, asked again once when the publisher drops the connection before it answers (KIMDIS does so now and then). */
 async function remoteJSON(url: string, opt: RequestInit = {}): Promise<any> {
+  try { return await askJSON(url, opt); } catch (e) {
+    if (!(e instanceof TypeError)) throw e;
+    return askJSON(url, opt);
+  }
+}
+async function askJSON(url: string, opt: RequestInit): Promise<any> {
   const c = new AbortController();
   const timer = setTimeout(() => c.abort(), TIMEOUT);
   try {
@@ -271,6 +283,14 @@ export function mapBoampStage(n: any): { stage: Stage; status: string | null } {
   if (/appel|avis de march[eé]|concession/.test(hay)) return { stage: "competition", status: null };
   return { stage: "unknown", status: null };
 }
+/**
+ * The CPV codes of a BOAMP notice. The register has no field for them, but the notice itself (`donnees`, JSON as text)
+ * names them: "cbc:ItemClassificationCode" in the European form, "classPrincipale" in the French one. The main code comes first.
+ */
+export function boampCpv(donnees: unknown): string[] {
+  const found = String(donnees ?? "").matchAll(/"cbc:ItemClassificationCode"\s*:\s*(?:\{[^{}]*?"#text"\s*:\s*)?"(\d{8})|"classPrincipale"\s*:\s*"(\d{8})/g);
+  return cpvCodes([...found].map((m) => m[1] ?? m[2]));
+}
 function boampMap(n: any): Notice | null {
   const id = text(n.idweb, 80);
   if (!id) return null;
@@ -279,25 +299,27 @@ function boampMap(n: any): Notice | null {
   return normalize({
     source: "fr", noticeId: id, title: n.objet || `BOAMP ${id}`, buyer: n.nomacheteur, country: "FRA",
     publishedAt: n.dateparution, deadline: n.datelimitereponse, deadlineKind: n.datelimitereponse ? "tender" : "unknown",
-    currency: "EUR", cpv: n.code_cpv ? [n.code_cpv] : [], description: [n.objet, Array.isArray(n.descripteur_libelle) ? `Descriptors: ${n.descripteur_libelle.join(", ")}` : ""].filter(Boolean).join(". "),
+    currency: "EUR", cpv: boampCpv(n.donnees), description: [n.objet, Array.isArray(n.descripteur_libelle) ? `Descriptors: ${n.descripteur_libelle.join(", ")}` : ""].filter(Boolean).join(". "),
     noticeType: n.nature_libelle || n.nature, procedure: n.procedure_libelle, stage, status, url,
     provenance: "France BOAMP Open Data (DILA)",
   });
 }
 const BOAMP = "https://boamp-datadila.opendatasoft.com/api/explore/v2.1/catalog/datasets/boamp/records";
+/** The fields boampMap reads. Without this list the register also sends every notice a second time in its old format. */
+const BOAMP_FIELDS = "idweb,objet,nomacheteur,dateparution,datelimitereponse,descripteur_libelle,nature,nature_libelle,etat,procedure_libelle,url_avis,donnees";
 const odsq = (s: string) => s.replace(/["\\]/g, "");
 async function boampFeed(p: SearchParams) {
   const clauses = [`dateparution >= date'${dayAgo(p.days)}'`];
   if (p.q) clauses.push(`search(objet, "${odsq(p.q)}")`);
-  if (p.cpv) clauses.push(`search(code_cpv, "${p.cpv.slice(0, 8)}")`);
-  const qs = new URLSearchParams({ where: clauses.join(" AND "), limit: "40", offset: String((p.page - 1) * 40), order_by: "dateparution DESC" });
+  // No CPV filter here: the register cannot search by CPV, so collect() picks from the newest notices.
+  const qs = new URLSearchParams({ select: BOAMP_FIELDS, where: clauses.join(" AND "), limit: "40", offset: String((p.page - 1) * 40), order_by: "dateparution DESC" });
   const d = await remoteJSON(`${BOAMP}?${qs}`);
   if (!Array.isArray(d.results)) throw new Error("Unexpected BOAMP response");
   return { notices: d.results.map(boampMap).filter(Boolean) as Notice[], total: Number(d.total_count) || null, coverage: "French BOAMP official register" };
 }
 export async function boampNotice(id: string): Promise<Notice | null> {
   if (!/^[\w-]{3,40}$/.test(id)) return null;
-  const d = await remoteJSON(`${BOAMP}?${new URLSearchParams({ where: `idweb="${odsq(id)}"`, limit: "1" })}`);
+  const d = await remoteJSON(`${BOAMP}?${new URLSearchParams({ select: BOAMP_FIELDS, where: `idweb="${odsq(id)}"`, limit: "1" })}`);
   return d.results?.[0] ? boampMap(d.results[0]) : null;
 }
 
@@ -332,7 +354,8 @@ async function worldBankFeed(p: SearchParams) {
   const raw = Array.isArray(d?.procnotices) ? d.procnotices : Object.values(d?.procnotices ?? {});
   const min = dayAgo(p.days);
   const notices = (raw.map(wbMap).filter(Boolean) as Notice[]).filter((n) => n.publishedAt && n.publishedAt >= min);
-  return { notices, total: Number(d?.total) || null, coverage: "World Bank-financed notices (post-filtered by date)" };
+  // The publisher's total counts every year since the start, not the days asked for: it is no number of matches.
+  return { notices, total: null, coverage: "World Bank-financed notices (post-filtered by date)" };
 }
 export async function worldBankNotice(id: string): Promise<Notice | null> {
   if (!/^[A-Z]{2}\d{5,12}$/.test(id)) return null;
@@ -361,10 +384,12 @@ async function greekFeed(p: SearchParams) {
   const body: any = { dateFrom: dayAgo(p.days), dateTo: today() };
   if (p.cpv) body.cpvItems = [p.cpv];
   if (p.q) body.title = p.q;
-  const d = await remoteJSON(`https://cerpp.eprocurement.gov.gr/khmdhs-opendata/notice?page=${p.page - 1}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const d = await remoteJSON(`https://cerpp.eprocurement.gov.gr/khmdhs-opendata/notice?page=${p.page - 1}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+    // The register answers 404 when nothing matches. That is an answer, not a failure.
+    .catch((e) => { if (e?.message === "Publisher HTTP 404") return { content: [], totalElements: 0 }; throw e; });
   if (!Array.isArray(d.content)) throw new Error("Unexpected KIMDIS response");
   const notices = d.content.map(greekMap).filter(Boolean) as Notice[];
-  return { notices, total: Number(d.totalElements) || null, coverage: "Greek KIMDIS register; title/CPV filter" };
+  return { notices, total: Number.isFinite(d.totalElements) ? Number(d.totalElements) : null, coverage: "Greek KIMDIS register; title/CPV filter" };
 }
 export async function greekNotice(id: string): Promise<Notice | null> {
   if (!/^[\w:./-]{2,100}$/.test(id)) return null;
@@ -422,6 +447,8 @@ function ukPackageNotices(releases: any[]): Notice[] {
   });
 }
 async function ukFeed(p: SearchParams) {
+  // The feed has no pages of its own here: page 2 would repeat page 1.
+  if (p.page > 1) return { notices: [] as Notice[], total: null, coverage: "Most recent UK releases (one page only)" };
   const qs = new URLSearchParams({ updatedFrom: dayAgo(Math.min(p.days, 14)) + "T00:00:00", updatedTo: today() + "T23:59:59", limit: "100" });
   const d = await remoteJSON(`https://www.find-tender.service.gov.uk/api/1.0/ocdsReleasePackages?${qs}`);
   if (!Array.isArray(d.releases)) throw new Error("Unexpected UK OCDS response");
@@ -436,6 +463,8 @@ export async function ukNotice(id: string): Promise<Notice | null> {
 }
 
 // ---------- SAM.gov ----------
+/** SAM.gov answers only with an access key (SAM_GOV_API_KEY). Without one the site says so, wherever US notices would be. */
+export const SAM_OFF = "Not connected yet: SAM.gov gives its notices only with an access key";
 const usDate = (iso: string) => { const [y, m, d] = iso.split("-"); return `${m}/${d}/${y}`; };
 function samMap(n: any): Notice {
   const documents = Array.isArray(n.resourceLinks) ? n.resourceLinks.map((url: string, index: number) => ({ label: `SAM.gov attachment ${index + 1}`, url })).filter((d: { url: string }) => safeLink(d.url, ["sam.gov"])) : [];
@@ -447,7 +476,7 @@ function samMap(n: any): Notice {
   });
 }
 async function samFeed(p: SearchParams, key?: string) {
-  if (!key) return { notices: [] as Notice[], total: null, coverage: "SAM_GOV_API_KEY not configured", disabled: true };
+  if (!key) return { notices: [] as Notice[], total: null, coverage: SAM_OFF, disabled: true };
   const params = new URLSearchParams({ api_key: key, postedFrom: usDate(dayAgo(Math.min(90, p.days))), postedTo: usDate(today()), limit: "50", offset: String((p.page - 1) * 50) });
   if (p.q) params.set("title", p.q.slice(0, 70));
   const d = await remoteJSON(`https://api.sam.gov/opportunities/v2/search?${params}`);
@@ -478,8 +507,8 @@ export function parseSearch(input: Record<string, unknown>): SearchParams {
   const country = String(input["country"] ?? "").toUpperCase();
   const days = ALLOWED_DAYS.includes(Number(input["days"])) ? Number(input["days"]) : 30;
   const page = Math.min(MAX_PAGE, Math.max(1, Math.floor(Number(input["page"]) || 1)));
-  const cpv = input["cpv"] ? formatCpv(String(input["cpv"])) ?? "" : "";
-  const deadline = input["deadline"] === "48h" || input["deadline"] === "7d" ? input["deadline"] : "any";
+  const cpv = input["cpv"] ? readCpv(String(input["cpv"])) ?? "" : "";
+  const deadline = input["deadline"] === "open" || input["deadline"] === "48h" || input["deadline"] === "7d" ? input["deadline"] : "any";
   const boundedAmount = (key: string) => {
     if (input[key] == null || input[key] === "") return undefined;
     const value = Number(input[key]);
@@ -515,14 +544,15 @@ export async function collect(p: SearchParams, env: Env = {}, only?: SourceKey[]
   }
   const rates = items.some((n) => n.value != null) ? await officialEuroRates() : null;
   let visible: Notice[] = items.map((n) => ({ ...n, valueEur: toEur(n.value, n.currency, rates) }));
-  if (p.deadline !== "any") {
+  if (p.deadline === "open") visible = visible.filter((n) => n.status === "open");
+  else if (p.deadline !== "any") {
     const now = today();
     const end = new Date(Date.now() + (p.deadline === "48h" ? 2 : 7) * 86400000).toISOString().slice(0, 10);
     visible = visible.filter((n) => n.deadlineAt && n.deadlineAt >= now && n.deadlineAt <= end);
   }
   if (p.minValueEur != null) visible = visible.filter((n) => n.valueEur != null && n.valueEur >= p.minValueEur!);
   if (p.maxValueEur != null) visible = visible.filter((n) => n.valueEur != null && n.valueEur <= p.maxValueEur!);
-  visible = reconcileNotices(visible).sort((a, b) => (b.publishedAt || "").localeCompare(a.publishedAt || ""));
+  visible = reconcileNotices(visible).sort((a, b) => (p.deadline === "48h" || p.deadline === "7d" ? (a.deadlineAt || "").localeCompare(b.deadlineAt || "") : 0) || (b.publishedAt || "").localeCompare(a.publishedAt || ""));
   return { items: visible, health, fetchedAt: new Date().toISOString(), durationMs: Date.now() - started, params: p, euroRatesDate: rates?.date } as SearchResult;
 }
 

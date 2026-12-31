@@ -243,7 +243,10 @@ describe("stored listing pages", () => {
       kept.log.length = 0;
       const totals = await archiveTotals(kept.db);
       expect(walks(kept.log)).toEqual([]);
-      expect(totals).toEqual({ week: (await storedSearch(parseSearch({ days: 7 }), kept.db))!.total, due: due() });
+      expect(totals).toMatchObject({ week: (await storedSearch(parseSearch({ days: 7 }), kept.db))!.total, due: due() });
+      const held = kept.raw.prepare("SELECT source, COUNT(*) AS count, MAX(CASE WHEN published_at <= ? THEN published_at END) AS newest FROM notices WHERE published_at >= ? GROUP BY source")
+        .all(new Date(NOW).toISOString().slice(0, 10), new Date(NOW - 30 * DAY).toISOString().slice(0, 10)) as { source: string; count: number; newest: string }[];
+      expect(totals!.sources).toEqual(Object.fromEntries(held.map((r) => [r.source, { count: r.count, newest: r.newest }])));
       expect(Math.min(totals!.week, totals!.due)).toBeGreaterThan(50);
     }
     kept.refuse(/site_cache/);

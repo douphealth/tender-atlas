@@ -6,7 +6,7 @@ export const SEO = {
   origin: "https://tenderatlas.shop",
   pagesDevHost: "tender-atlas.pages.dev",
   name: "TenderAtlas",
-  description: "Find open public tenders across Europe, the UK, France, Greece, the US and World Bank projects. Every notice links to its official publisher.",
+  description: "Find open public tenders across Europe, the UK, France, Greece and World Bank projects. Every notice links to its official publisher.",
   lang: "en",
   logo: "/favicon.svg" as string | undefined,
   sameAs: [] as string[],
@@ -17,7 +17,9 @@ export const SEO = {
 };
 
 export const LLMS_NOTES: string[] = [
-  "Notices are mirrored from official procurement publishers; each notice links to the original."
+  "Notices come from official procurement publishers (TED, BOAMP, KIMDIS, Find a Tender, World Bank); each notice links to the original.",
+  "The archive keeps the newest notices of each publisher, not all of them. For a complete search use the publisher's own site.",
+  "US notices from SAM.gov appear only when the site's SAM.gov access is active; /api/health says whether it is (samKeyConfigured).",
 ];
 
 export function seoPages(): SeoPage[] {

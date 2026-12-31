@@ -1,5 +1,5 @@
 import { COUNTRIES, SOURCE_KEYS, SOURCES, type SourceKey } from "./catalog";
-import { collect, cpvPrefix, type Env, type Notice, type SearchParams, type SearchResult } from "./sources";
+import { collect, cpvPrefix, SAM_OFF, type Env, type Notice, type SearchParams, type SearchResult } from "./sources";
 import { officialEuroRates, toEur } from "./money";
 import { buyerSlug, reconcileNotices } from "./reconcile";
 import { sharedCached, STORED_TTL } from "./cache";
@@ -26,6 +26,8 @@ export interface AtlasEnv extends Env {
 
 const dateAgo = (days: number) => new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
 const pageSize = 50;
+/** Marks, in a result, the publishers whose notices come from the stored archive. */
+export const ARCHIVE = "TenderAtlas archive";
 const json = (value: unknown) => JSON.stringify(value);
 interface StoredRow { payload: string; value_eur: number | null }
 /** A stored notice. Its status is from the last ingest that brought it, so a deadline that is over since then is applied here. */
@@ -49,8 +51,24 @@ async function usableDb(db?: D1Database): Promise<D1Database | null> {
   } catch { return null; }
 }
 
-function ftsQuery(q: string): string {
-  return (q.match(/[\p{L}\p{N}]+/gu) ?? []).slice(0, 8).map((term) => `"${term.replaceAll('"', "")}"*`).join(" AND ");
+/**
+ * The ways a Greek word may be stored. The full-text index drops the accents of Latin letters but not of Greek ones, and
+ * KIMDIS titles are mostly capitals without accents: "καθαρισμού" and "ΚΑΘΑΡΙΣΜΟΥ" each found only their own half.
+ */
+export function greekForms(term: string): string[] {
+  if (!/\p{Script=Greek}/u.test(term)) return [term];
+  const bare = term.toLocaleLowerCase("el").normalize("NFD").replace(/\p{M}/gu, "").normalize("NFC");
+  const accents: Record<string, string> = { α: "ά", ε: "έ", η: "ή", ι: "ί", ο: "ό", υ: "ύ", ω: "ώ" };
+  const forms = [...bare].flatMap((letter, i) => (accents[letter] ? [bare.slice(0, i) + accents[letter] + bare.slice(i + 1)] : []));
+  // A Greek word carries its accent on one of its last three syllables, and a prefix may end before it.
+  return [...new Set([term.toLocaleLowerCase("el"), bare, ...forms.slice(-6)])];
+}
+
+export function ftsQuery(q: string): string {
+  return (q.match(/[\p{L}\p{N}]+/gu) ?? []).slice(0, 8).map((term) => {
+    const forms = greekForms(term).map((form) => `"${form}"*`);
+    return forms.length > 1 ? `(${forms.join(" OR ")})` : forms[0];
+  }).join(" AND ");
 }
 
 function filters(p: SearchParams, sources: SourceKey[], prefix: string): { sql: string; values: unknown[] } {
@@ -64,9 +82,11 @@ function filters(p: SearchParams, sources: SourceKey[], prefix: string): { sql: 
     // notices, but D1 billed one more row for every code of every notice in the window.)
     where.push(`instr(${prefix}cpv, ?) > 0`); values.push(`"${cpvPrefix(p.cpv)}`);
   }
+  // The dates come from here, not from SQL's date('now'), so that every part of a query has one clock.
+  if (p.deadline === "open") { where.push(`${prefix}status = 'open'`, `${prefix}deadline_at >= ?`); values.push(dateAgo(0)); }
   if (p.deadline === "48h" || p.deadline === "7d") {
-    where.push(`${prefix}deadline_at >= date('now')`, `${prefix}deadline_at <= date('now', ?)`);
-    values.push(p.deadline === "48h" ? "+2 days" : "+7 days");
+    where.push(`${prefix}deadline_at >= ?`, `${prefix}deadline_at <= ?`);
+    values.push(dateAgo(0), dateAgo(p.deadline === "48h" ? -2 : -7));
   }
   if (p.minValueEur != null) { where.push(`${prefix}value_eur >= ?`); values.push(p.minValueEur); }
   if (p.maxValueEur != null) { where.push(`${prefix}value_eur <= ?`); values.push(p.maxValueEur); }
@@ -111,13 +131,15 @@ export async function storedSearch(p: SearchParams, dbInput?: D1Database, only?:
     const kept = list?.ids ? await noticesById(db, list.ids) : null;
     const total = list && (kept || !list.ids) ? list.total
       : Number((await db.prepare(`SELECT COUNT(*) AS total FROM notices n ${join} WHERE ${f.sql}${match}`).bind(...f.values, ...matchValues).first<{ total: number }>())?.total ?? 0);
-    const rows = kept ?? (await db.prepare(`SELECT n.payload, n.value_eur FROM notices n ${join} WHERE ${f.sql}${match} ORDER BY n.published_at DESC, n.id DESC LIMIT ? OFFSET ?`)
+    // Someone who asks for near deadlines wants the nearest first.
+    const first = p.deadline === "48h" || p.deadline === "7d" ? "n.deadline_at, " : "";
+    const rows = kept ?? (await db.prepare(`SELECT n.payload, n.value_eur FROM notices n ${join} WHERE ${f.sql}${match} ORDER BY ${first}n.published_at DESC, n.id DESC LIMIT ? OFFSET ?`)
       .bind(...f.values, ...matchValues, pageSize, (p.page - 1) * pageSize).all<StoredRow>()).results;
     const items = reconcileNotices(rows.map(rowNotice));
     const health: SearchResult["health"] = {};
     for (const source of sources) {
       if (p.cpv && !SOURCES[source].supportsCpv) health[source] = { status: "excluded", count: 0, message: "Source does not use CPV codes" };
-      else health[source] = { status: "ok", count: items.filter((n) => n.source === source).length, coverage: "Indexed official notices in your Cloudflare database" };
+      else health[source] = { status: "ok", count: items.filter((n) => n.source === source).length, coverage: ARCHIVE };
     }
     return { items, health, fetchedAt: new Date().toISOString(), durationMs: Date.now() - started, params: p, storage: "database", total, pageSize, hasNext: p.page * pageSize < total };
   } catch (error) {
@@ -126,11 +148,42 @@ export async function storedSearch(p: SearchParams, dbInput?: D1Database, only?:
   }
 }
 
+/** Notices each publisher sends per page (./sources.ts). World Bank gives no usable total, the UK feed no second page. */
+const LIVE_PAGE: Record<SourceKey, number> = { ted: 50, fr: 40, gr: 50, wb: 50, sam: 50, uk: pageSize };
+/** A result from the publishers themselves. The number of all matches is known only when they are all on this page. */
+function liveResult(live: SearchResult, page: number, moreStored = false): SearchResult {
+  const more = moreStored || Object.entries(live.health).some(([source, h]) => {
+    if (h.coverage === ARCHIVE) return false; // its pages are counted by storedSearch
+    const size = LIVE_PAGE[source as SourceKey];
+    return h.total != null ? h.total > page * size : source === "wb" && h.count >= size;
+  });
+  return { ...live, storage: "live", ...(page === 1 && !more ? { total: live.items.length } : {}), pageSize: live.items.length || pageSize, hasNext: more };
+}
+
 export async function searchWithStore(p: SearchParams, env: AtlasEnv, only?: SourceKey[]): Promise<SearchResult> {
   const stored = await storedSearch(p, env.DB, only);
-  if (stored) return stored;
-  const live = await collect(p, env, only);
-  return { ...live, storage: "live", total: Math.max(live.items.length, ...Object.values(live.health).map((h) => h?.total ?? 0)), pageSize: live.items.length || 50, hasNext: live.items.length >= 40 };
+  if (!stored) return liveResult(await collect(p, env, only), p.page);
+  // Without the key, "0 notices" would read as "the US publishes none".
+  if (!env.SAM_GOV_API_KEY && stored.health.sam?.count === 0) stored.health.sam = { status: "not-configured", count: 0, message: SAM_OFF };
+  return stored;
+}
+
+/**
+ * The same search asked of the publishers themselves. The archive keeps only the newest notices of each run, while TED,
+ * BOAMP and KIMDIS search all of theirs. What a register cannot search comes from the archive: anything in the UK feed,
+ * and CPV divisions in BOAMP (no CPV field) and KIMDIS (it finds only the exact code, not the codes below it).
+ */
+export async function searchPublishers(p: SearchParams, env: AtlasEnv): Promise<SearchResult> {
+  const country: Partial<Record<SourceKey, string>> = { uk: "GBR", fr: "FRA", gr: "GRC" };
+  const own = (p.cpv ? ["uk", "fr", "gr"] as const : ["uk"] as const).filter((s) => (p.source === "all" || p.source === s) && (!p.country || p.country === country[s]));
+  const stored = own.length ? await storedSearch(p, env.DB, [...own]) : null;
+  const live = await collect(p, env, stored ? SOURCE_KEYS.filter((s) => !own.some((o) => o === s)) : undefined);
+  if (stored) {
+    live.items = reconcileNotices([...live.items, ...stored.items])
+      .sort((a, b) => (p.deadline === "48h" || p.deadline === "7d" ? (a.deadlineAt ?? "").localeCompare(b.deadlineAt ?? "") : 0) || (b.publishedAt ?? "").localeCompare(a.publishedAt ?? ""));
+    Object.assign(live.health, stored.health);
+  }
+  return liveResult(live, p.page, stored?.hasNext);
 }
 
 /** The stored notice, or null when there is none. Throws when D1 fails, so "absent" and "unknown" stay apart. */
@@ -203,12 +256,14 @@ export async function ingestIncremental(env: AtlasEnv): Promise<{ stored: number
 
 // The sitemap's queries (this one and ./lists.ts readWindow) throw when D1 fails. They used to return an empty result
 // instead, which published a sitemap without a single notice whenever the database was unavailable. See ./sitemap.ts.
+/** A sitemap may list 50,000 addresses. The newest notices go in; this leaves room for the static, country and CPV pages. */
+export const SITEMAP_NOTICES = 48_000;
 export async function sitemapNoticeRows(db?: D1Database): Promise<{ source: string; notice_id: string; updated_at: string | null; published_at: string | null }[]> {
   if (!db) return [];
   const rows = await db.prepare(`SELECT source, notice_id, updated_at, published_at FROM notices
     WHERE title <> 'Untitled notice' AND buyer IS NOT NULL AND url IS NOT NULL
       AND (deadline_at IS NOT NULL OR value IS NOT NULL OR cpv <> '[]')
-    ORDER BY COALESCE(updated_at, published_at) DESC, id LIMIT 50000`).all<{ source: string; notice_id: string; updated_at: string | null; published_at: string | null }>();
+    ORDER BY COALESCE(updated_at, published_at) DESC, id LIMIT ${SITEMAP_NOTICES}`).all<{ source: string; notice_id: string; updated_at: string | null; published_at: string | null }>();
   return rows.results;
 }
 

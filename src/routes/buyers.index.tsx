@@ -14,7 +14,7 @@ function BuyersPage() {
     <div className="mx-auto max-w-6xl px-4 py-10">
       <p className="eyebrow">Buyer intelligence</p>
       <h1 className="mt-1 text-4xl font-semibold">Who buys what?</h1>
-      <p className="mt-3 max-w-2xl text-muted-foreground">Contracting authorities ranked by the notices currently visible to TenderAtlas. Counts reflect {storage === "database" ? "the stored official-notice archive" : "the latest live publisher response; configure the archive for history"}.</p>
+      <p className="mt-3 max-w-2xl text-muted-foreground">Contracting authorities ranked by the notices currently visible to TenderAtlas. {storage === "database" ? "The archive keeps the newest notices of each publisher, so this is a picture of our records, not of all public spending." : "The archive did not answer, so these counts come from the latest notices only."}</p>
       {items.length ? <ol className="mt-8 grid gap-px overflow-hidden rounded-md border border-border bg-border sm:grid-cols-2 lg:grid-cols-3">
         {items.map((buyer, index) => <li key={buyer.slug} className="bg-card">
           <Link to="/buyers/$slug" params={{ slug: buyer.slug }} className="block h-full p-5 transition hover:bg-secondary">

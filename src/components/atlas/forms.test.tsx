@@ -2,13 +2,16 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./Turnstile", () => ({ TURNSTILE_SITE_KEY: "test", Turnstile: () => null }));
+// Both states of the switch are tested, whichever one is set.
+const daily = vi.hoisted(() => ({ on: true }));
+vi.mock("@/lib/daily-alerts", async (original) => ({ ...(await original<object>()), get DAILY_ALERTS_ON() { return daily.on; } }));
 const navigate = vi.fn();
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
 
 import { AlertForm } from "./AlertForm";
 import { SearchForm } from "./SearchForm";
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); daily.on = true; });
 
 describe("alert form", () => {
   it("says what to do next after a sign-up that worked, and empties the field", async () => {
@@ -33,6 +36,42 @@ describe("alert form", () => {
     fireEvent.submit(field.form!);
     expect((await screen.findByRole("status")).textContent).toBe(words);
     expect(field.value).toBe("reader@example.com");
+  });
+});
+
+describe("alert form contents", () => {
+  const sentQuery = async (form: HTMLFormElement) => {
+    const post = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ ok: true }));
+    vi.stubGlobal("fetch", post);
+    fireEvent.change(screen.getByLabelText("Email for tender alerts"), { target: { value: "reader@example.com" } });
+    fireEvent.submit(form);
+    await screen.findByRole("status");
+    return JSON.parse(String(post.mock.calls[0]![1].body)).query;
+  };
+  it("names the search it is for and leaves out what the server does not accept", async () => {
+    const { container } = render(<AlertForm query={{ q: "roads", country: "GRC", page: 3, live: true }} />);
+    expect(container.textContent).toContain("“roads” · Greece");
+    expect(await sentQuery(container.querySelector("form")!)).toEqual({ q: "roads", country: "GRC" });
+  });
+  it("promises daily emails only when they are sent", async () => {
+    const promise = "One email a day when there are new matches";
+    const notYet = "Daily emails have not started yet. A confirmed alert will be used when they start.";
+    const { container } = render(<AlertForm query={{ q: "roads" }} />);
+    expect(container.textContent).toContain(`${promise} for: “roads”. You confirm`);
+    expect(container.textContent).not.toContain("not started");
+    cleanup();
+    daily.on = false;
+    const off = render(<AlertForm query={{ q: "roads" }} />).container;
+    expect(off.textContent).toContain(`${notYet} This one is for: “roads”. You confirm`);
+    expect(off.textContent).not.toContain(promise);
+    expect(await sentQuery(off.querySelector("form")!)).toEqual({ q: "roads" });
+    expect(screen.getByRole("status").textContent).toBe(`Check your inbox to confirm this alert. ${notYet}`);
+  });
+  it("asks for keywords and a country where no search stands above it", async () => {
+    const { container } = render(<AlertForm query={{ days: 7 }} choose />);
+    fireEvent.change(screen.getByLabelText("Keywords for the alert"), { target: { value: " cleaning " } });
+    fireEvent.change(screen.getByLabelText("Country for the alert"), { target: { value: "GRC" } });
+    expect(await sentQuery(container.querySelector("form")!)).toEqual({ days: 7, q: "cleaning", country: "GRC" });
   });
 });
 
