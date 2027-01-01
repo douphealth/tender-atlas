@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { SOURCES, countryByIso3, cpvShortName, inSentence } from "@/lib/procurement/catalog";
+import { countOf } from "@/lib/procurement/describe";
 import { buyerSlug } from "@/lib/procurement/reconcile";
 import { DAILY_ALERTS_ON } from "@/lib/daily-alerts";
 import type { Notice } from "@/lib/procurement/sources";
@@ -29,7 +30,7 @@ export function CpvInsights({ division, items, total: held }: { division: { code
   const srcs = [...new Set(items.map((n) => n.source))].map((k) => SOURCES[k]?.label ?? k);
   const top = named[0];
   const answer = items.length
-    ? `TenderAtlas holds ${(held ?? items.length).toLocaleString("en-GB")} notices published in the last 30 days under CPV ${division.code} (${division.name}). ${part ? `Among the newest ${items.length}` : "Among them"}, from ${srcs.join(", ")}, ${named.length ? `${named.length} ${named.length === 1 ? "country is" : "countries are"} represented${top ? `, led by ${top.name} with ${top.n}` : ""}; ` : ""}${open.length} ${open.length === 1 ? "is" : "are"} still open for bids${valued.length ? `, and ${valued.length} state a value, together about ${eur(total)} (indicative ECB conversion)` : ""}.`
+    ? `TenderAtlas holds ${countOf(held ?? items.length, "notice")} published in the last 30 days under CPV ${division.code} (${division.name}). ${part ? `Among the newest ${items.length}` : "Among them"}, from ${srcs.join(", ")}, ${named.length ? `${named.length} ${named.length === 1 ? "country is" : "countries are"} represented${top ? `, led by ${top.name} with ${top.n}` : ""}; ` : ""}${open.length} ${open.length === 1 ? "is" : "are"} still open for bids${valued.length ? `, and ${valued.length} state a value, together about ${eur(total)} (indicative ECB conversion)` : ""}.`
     : `No CPV ${division.code} (${division.name}) notices were returned in the last 30 days from the sources we check. ${DAILY_ALERTS_ON ? "Set an alert" : "Follow the RSS feed of the search"} to hear when new ones appear.`;
   const faq = [
     { q: `What is CPV code ${division.code}?`, a: `CPV (Common Procurement Vocabulary) is the EU classification used to describe public contracts. Division ${dv} covers ${inSentence(division.name)}; any CPV code starting with ${dv} belongs to it.` },

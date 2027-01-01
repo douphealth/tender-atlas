@@ -2,6 +2,7 @@ import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { getBuyer } from "@/lib/directory";
 import { TenderList } from "@/components/atlas/TenderList";
 import { cpvDivision } from "@/lib/procurement/catalog";
+import { countOf } from "@/lib/procurement/describe";
 import { fmtMoney } from "@/components/atlas/format";
 import { pageHead } from "@/lib/seo";
 import { abs } from "@/lib/site";
@@ -14,7 +15,7 @@ export const Route = createFileRoute("/buyers/$slug")({
   },
   head: ({ loaderData, params }) => loaderData?.profile ? pageHead({
     title: `${loaderData.profile.name} tenders and procurement history`,
-    description: `${loaderData.profile.open} open opportunities and ${loaderData.profile.count} official notices from ${loaderData.profile.name}. Explore categories, deadlines and source records.`,
+    description: `${countOf(loaderData.profile.open, "open opportunity", "open opportunities")} and ${countOf(loaderData.profile.count, "official notice")} from ${loaderData.profile.name}. Explore categories, deadlines and source records.`,
     path: `/buyers/${loaderData.profile.slug}`,
     noindex: loaderData.profile.count < 2,
     jsonLd: { "@context": "https://schema.org", "@type": "GovernmentOrganization", name: loaderData.profile.name, url: abs(`/buyers/${loaderData.profile.slug}`) },

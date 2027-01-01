@@ -22,6 +22,9 @@ export function describeSearch(s: SearchWords): string {
   return parts.length ? parts.join(" · ") : "all new notices";
 }
 
+/** "1 notice", "2 notices", "1,204 matching notices". */
+export const countOf = (n: number, one: string, many = `${one}s`): string => `${n.toLocaleString("en-GB")} ${n === 1 ? one : many}`;
+
 /** Says so when a filter could not be used, instead of showing other results without a word. */
 export function searchHints(asked: SearchWords, used: Pick<SearchParams, "cpv">): string[] {
   const hints: string[] = [];

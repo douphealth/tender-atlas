@@ -24,7 +24,7 @@ export const Route = createFileRoute("/alerts/verify")({
 
 const invalid = () => actionPage("Link unavailable", "This confirmation link is invalid or alerts are not configured.");
 const unknown = () => actionPage("Link not recognised", "This confirmation link is invalid or has already been replaced.");
-const confirmed = () => actionPage("Alert confirmed", DAILY_ALERTS_ON ? "Your daily tender alert is active. New matches come in one email a day, sent after 06:00 UTC. If today's emails have already gone out, yours start tomorrow." : `Your address is confirmed. ${ALERTS_NOT_YET}`);
+const confirmed = () => actionPage("Alert confirmed", DAILY_ALERTS_ON ? "Your daily tender alert is active. New matches come in one email a day, sent after 04:00 UTC. If today's emails have already gone out, yours start tomorrow." : `Your address is confirmed. ${ALERTS_NOT_YET}`);
 async function find(request: Request) {
   const token = new URL(request.url).searchParams.get("token") ?? "";
   const db = cfBinding("DB") as unknown as AtlasEnv["DB"];

@@ -36,7 +36,7 @@ jobs:
         run: |
           if [ -z "$CRON_SECRET" ]; then exit 0; fi
           # A few alerts per call, until the site says that none are left. It decides itself whether emails are due:
-          # once a day, from 06:00 UTC on. Asking again after an error is safe, the site knows where it stopped.
+          # once a day, from 04:00 UTC on. Asking again after an error is safe, the site knows where it stopped.
           fails=0
           for part in $(seq 1 100); do
             code=$(curl -sS -o alerts.json -w "%{http_code}" -X POST "https://tenderatlas.shop/api/public/ingest?only=alerts" -H "Authorization: Bearer $CRON_SECRET" --max-time 100) || true
