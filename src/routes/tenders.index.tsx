@@ -3,7 +3,7 @@ import { searchTenders } from "@/lib/procurement/api";
 import { SearchForm, type TenderSearch } from "@/components/atlas/SearchForm";
 import { SamNotice, SourceHealth, TenderList } from "@/components/atlas/TenderList";
 import { SOURCES, SOURCE_KEYS } from "@/lib/procurement/catalog";
-import { searchHints } from "@/lib/procurement/describe";
+import { countOf, searchHints } from "@/lib/procurement/describe";
 import { AlertForm } from "@/components/atlas/AlertForm";
 import { pageHead } from "@/lib/seo";
 import { useWorkspace } from "@/lib/workspace";
@@ -65,16 +65,19 @@ function TendersPage() {
         <SourceHealth result={data} />
         <button disabled={!ws.ready} onClick={() => ws.saveSearch(search.q || "All tenders", Object.fromEntries(Object.entries(search).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])))} className="inline-flex min-h-11 items-center rounded-sm border border-border px-4 text-sm hover:bg-secondary">Save this search</button>
       </div>
-      <div className="mt-6 flex items-center justify-between gap-3"><p className="text-sm text-muted-foreground">{live ? `${data.items.length.toLocaleString("en-GB")} notices from the publishers themselves${data.hasNext ? ", more on the next page" : ""}` : `${(data.total ?? data.items.length).toLocaleString("en-GB")} matching notices in the archive`}{search.deadline === "48h" || search.deadline === "7d" ? ", first deadline first" : ""}{!live && !samOff && data.items.length > 0 && <>. <Link to="/tenders" search={{ ...search, live: true, page: undefined }} className="inline-block py-2.5 text-accent underline underline-offset-4">Search the publishers directly</Link></>}</p>{page > 1 && <p className="font-mono text-xs">Page {page}</p>}</div>
+      <div className="mt-6 flex items-center justify-between gap-3"><p className="text-sm text-muted-foreground">{live ? `${countOf(data.items.length, "notice")} from the publishers themselves${data.hasNext ? ", more on the next page" : ""}` : `${countOf(data.total ?? data.items.length, "matching notice")} in the archive`}{search.deadline === "48h" || search.deadline === "7d" ? ", first deadline first" : ""}{!live && !samOff && data.items.length > 0 && <>. <Link to="/tenders" search={{ ...search, live: true, page: undefined }} className="inline-block py-2.5 text-accent underline underline-offset-4">Search the publishers directly</Link></>}</p>{page > 1 && <p className="font-mono text-xs">Page {page}</p>}</div>
       {live && <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-secondary/50 px-4 py-3 text-sm">
         <p className="min-w-0 flex-1 basis-64">{searched ? <>Asked directly, over the last {data.params.days} days: {searched}.</> : "No publisher answered just now."}{kept && <> From our archive, because their own search cannot answer this: {kept}.</>}</p><Link to="/tenders" search={{ ...search, live: undefined, page: undefined }} className="inline-flex min-h-11 items-center rounded-sm border border-border px-4 text-sm hover:bg-secondary bg-card">Back to the archive</Link>
       </div>}
       <div className="mt-3"><TenderList items={data.items} empty={samOff ? <SamNotice /> : <>
         <p>No notices matched{live ? " at the publishers" : " in the archive"}.</p>
+        {!live && <>
+          <p className="mx-auto mt-2 max-w-md text-sm">The archive keeps only the newest notices of each publisher. Ask the publishers themselves to search all of theirs.</p>
+          <p className="mt-4"><Link to="/tenders" search={{ ...search, live: true, page: undefined }} className="inline-flex min-h-11 items-center rounded-sm bg-accent px-5 text-sm font-semibold text-accent-foreground hover:bg-accent/90">Search the publishers directly</Link></p>
+        </>}
         <p className="mt-3 flex flex-wrap justify-center gap-2">
           {search.days !== 90 && <Link to="/tenders" search={{ ...search, days: 90, page: undefined }} className="inline-flex min-h-11 items-center rounded-sm border border-border px-4 text-sm hover:bg-secondary">Look back 90 days</Link>}
           {filtered && <Link to="/tenders" search={{ q: search.q }} className="inline-flex min-h-11 items-center rounded-sm border border-border px-4 text-sm hover:bg-secondary">{search.q ? "Keep only the keywords" : "Clear all filters"}</Link>}
-          {!live && <Link to="/tenders" search={{ ...search, live: true, page: undefined }} className="inline-flex min-h-11 items-center rounded-sm border border-border px-4 text-sm hover:bg-secondary">Search the publishers directly</Link>}
         </p>
       </>} /></div>
       <nav className="mt-6 flex justify-between text-sm" aria-label="Pagination">

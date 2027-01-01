@@ -258,7 +258,7 @@ describe("daily alerts", () => {
     expect(await sendDailyAlerts({ DB: db, ...settings }, new Date("2026-12-31T06:17:00Z"), send)).toEqual({ sent: 1, failed: 0, more: false });
   });
 
-  it("runs once a day from 06:00 UTC, and goes on from where a run broke off", async () => {
+  it("runs once a day from 04:00 UTC, and goes on from where a run broke off", async () => {
     const { db } = archive();
     const seen: AlertProgress[] = [];
     let stops = true;
@@ -269,12 +269,25 @@ describe("daily alerts", () => {
     });
     const at = (time: string) => sendDailyAlerts({ DB: db }, new Date(time), send);
     expect(await at("2026-12-31T00:17:00Z")).toBeNull();
-    expect(await at("2026-12-31T05:59:59Z")).toBeNull();
-    await expect(at("2026-12-31T06:17:00Z")).rejects.toThrow("stopped");
+    expect(await at("2026-12-31T03:59:59Z")).toBeNull();
+    await expect(at("2026-12-31T04:00:00Z")).rejects.toThrow("stopped");
     expect(await at("2026-12-31T12:17:00Z")).toEqual({ sent: 0, failed: 0, more: false });
     expect(await at("2026-12-31T18:17:00Z")).toBeNull();
     expect(await at("2027-01-01T07:40:00Z")).not.toBeNull();
     expect(seen).toEqual([newDay, { ...newDay, created: nth(5), id: "fifth", sent: 4, failed: 1 }, { ...newDay, day: "2027-01-01" }]);
+  });
+
+  it("sends with the early run of a day and never again that day, also on the day the hour moved from 06:00 to 04:00", async () => {
+    const { db } = archive();
+    const send = vi.fn(async () => ({ sent: 1, failed: 0, more: false }));
+    const at = (time: string) => sendDailyAlerts({ DB: db }, new Date(time), send);
+    // The last day under the old hour ended at 06:40; its evening run started only after midnight.
+    expect(await at("2026-12-30T06:40:00Z")).not.toBeNull();
+    for (const late of ["2026-12-30T14:02:00Z", "2026-12-30T21:30:00Z", "2026-12-31T02:11:00Z"]) expect(await at(late)).toBeNull();
+    expect(await at("2026-12-31T05:04:00Z")).not.toBeNull();
+    for (const late of ["2026-12-31T06:17:00Z", "2026-12-31T13:20:00Z", "2026-12-31T23:30:00Z", "2027-01-01T03:59:59Z"]) expect(await at(late)).toBeNull();
+    expect(await at("2027-01-01T04:00:00Z")).not.toBeNull();
+    expect(send).toHaveBeenCalledTimes(3);
   });
 
   it("handles seven alerts once each, a few to a request, and counts them over the whole day", async () => {

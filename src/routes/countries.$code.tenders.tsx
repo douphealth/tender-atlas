@@ -1,6 +1,7 @@
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { searchTenders } from "@/lib/procurement/api";
 import { countryBySlug, CPV_DIVISIONS, SOURCES } from "@/lib/procurement/catalog";
+import { countOf } from "@/lib/procurement/describe";
 import { buyerSlug } from "@/lib/procurement/reconcile";
 import { MoreNotices, SamNotice, SourceHealth, TenderList } from "@/components/atlas/TenderList";
 import { pageHead } from "@/lib/seo";
@@ -38,8 +39,8 @@ function CountryPage() {
       <h1 className="mt-2 text-4xl font-semibold">Public tenders in {country.name}</h1>
       <p className="mt-3 max-w-2xl text-muted-foreground">
         {samOff ? <SamNotice /> : total != null && total > result.items.length
-          ? <>TenderAtlas holds {total.toLocaleString("en-GB")} notices from {names} published in the last 30 days. The newest {result.items.length} are shown here; {open.length} of them are still open for bids.</>
-          : <>{result.items.length} notices published in the last 30 days were returned by {names}; {open.length} still list a future deadline.</>}
+          ? <>TenderAtlas holds {total.toLocaleString("en-GB")} notices from {names} published in the last 30 days. The newest {result.items.length} are shown here; {open.length} of them {open.length === 1 ? "is" : "are"} still open for bids.</>
+          : <>{countOf(result.items.length, "notice")} published in the last 30 days {result.items.length === 1 ? "was" : "were"} returned by {names}; {open.length} still {open.length === 1 ? "lists" : "list"} a future deadline.</>}
       </p>
       <div className="mt-8 grid gap-8 lg:grid-cols-[1fr_18rem]">
         <div className="min-w-0 space-y-3"><TenderList items={result.items} {...(samOff ? { empty: "No notices from the United States yet." } : {})} />{!samOff && <MoreNotices result={result} search={{ country: country.iso3 }} />}<SourceHealth result={result} /></div>

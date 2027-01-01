@@ -1,5 +1,5 @@
 import { cfBinding } from "@/lib/cf-env";
-import { DAILY_ALERTS_ON } from "@/lib/daily-alerts";
+import { ALERTS_FROM_UTC_HOUR, DAILY_ALERTS_ON } from "@/lib/daily-alerts";
 // Separate entry for Cloudflare scheduled events; no browser module imports this file.
 import type { AtlasEnv } from "./procurement/store";
 import type { AlertProgress, AlertReport } from "./notifications";
@@ -33,7 +33,7 @@ const DONE_KEY = "alerts:last-day";
 const PROGRESS_KEY = "alerts:progress";
 type SendPart = (env: AtlasEnv, progress: AlertProgress, note: (progress: AlertProgress) => Promise<void>) => Promise<AlertReport>;
 /**
- * The next part of the day's alert emails, from 06:00 UTC on. The GitHub workflow asks again while the report says
+ * The next part of the day's alert emails, from 04:00 UTC on. The GitHub workflow asks again while the report says
  * `more` (Cloudflare Pages has no cron triggers, and one request may do too little for all alerts). Null when nothing
  * is due, and always while DAILY_ALERTS_ON is false. The day is noted when its last alert was handled: a day that breaks
  * off goes on with the next run, from where it stopped. A day begins with the first alert, except after a day that ended
@@ -42,7 +42,7 @@ type SendPart = (env: AtlasEnv, progress: AlertProgress, note: (progress: AlertP
 export async function sendDailyAlerts(env: AtlasEnv, now = new Date(), send: SendPart = sendPart): Promise<AlertReport | null> {
   if (!DAILY_ALERTS_ON) return null;
   const db = env.DB ?? (cfBinding("DB") as unknown as AtlasEnv["DB"]);
-  if (!db || now.getUTCHours() < 6) return null;
+  if (!db || now.getUTCHours() < ALERTS_FROM_UTC_HOUR) return null;
   const day = now.toISOString().slice(0, 10);
   const save = async (key: string, value: string) => {
     await db.prepare("INSERT INTO site_cache (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
